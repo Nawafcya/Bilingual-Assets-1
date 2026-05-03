@@ -235,7 +235,7 @@ export default function Chat() {
                   <div className="flex flex-wrap gap-2 mt-1 animate-in slide-in-from-bottom-2 fade-in duration-300">
                     <Badge variant="secondary" className="bg-chart-2/10 text-chart-2 hover:bg-chart-2/20 border-chart-2/20 font-mono text-[10px]">
                       <Zap className="h-3 w-3 mr-1" />
-                      {t("savedTokens", { percent: (msg.compressionRatio * 100).toFixed(0) })}
+                      {t("savedTokens", { percent: Math.max(0, (1 - msg.compressionRatio) * 100).toFixed(0) })}
                       <span className="ml-1 opacity-70">({msg.compressedTokens}/{msg.originalTokens})</span>
                     </Badge>
                     
