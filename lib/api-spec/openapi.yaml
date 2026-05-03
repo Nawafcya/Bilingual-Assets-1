@@ -541,6 +541,15 @@ components:
           description: Optimization techniques applied to this request
           items:
             type: string
+        templateHit:
+          type: boolean
+          description: True when the response was served from a speculative template (zero LLM call)
+        compressionLevel:
+          type: integer
+          description: BudgetMonitor-driven compression level applied (1=normal, 2=aggressive, 3=extreme)
+        budgetUtilizationPct:
+          type: number
+          description: Percentage of the global token budget consumed so far in this process
       required: [sessionId, message, model, routedTo, routingReason, originalTokens, compressedTokens, responseTokens, compressionRatio, estimatedCostSaved, speedupFactor, redactedItems, language]
 
     ChatSession:

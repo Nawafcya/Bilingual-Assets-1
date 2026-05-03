@@ -6,6 +6,16 @@ import { preprocessUserInput } from "./preprocessor";
 import { cacheGet, cacheSet } from "./cache";
 import { pruneByRelevance } from "./pruning";
 import { countTokens, countMessagesTokens } from "./tokens";
+import { pruneByInformationDensity } from "./density";
+import { buildGistedSystemPrompt } from "./gisting";
+import { tryTemplate } from "./templates";
+import { BudgetMonitor, applyCompressionLevel, type CompressionLevel } from "./budget";
+
+// Process-wide budget monitor (persists across requests within a process)
+const globalBudget = new BudgetMonitor(Number(process.env.TOKEN_BUDGET ?? 1_000_000));
+export function getBudgetSnapshot() {
+  return globalBudget.snapshot();
+}
 
 function scoreModelForComplexity(m: ModelInfo, complexity: "simple" | "medium" | "complex"): number {
   const costScore = m.costPer1kTokens === 0 ? 10 : Math.max(1, 10 - m.costPer1kTokens * 2000);
@@ -49,6 +59,9 @@ export interface ChatResult {
   quantumCandidates?: QuantumCandidate[];
   cacheHit?: boolean;
   optimizations?: string[];
+  templateHit?: boolean;
+  compressionLevel?: CompressionLevel;
+  budgetUtilizationPct?: number;
 }
 
 const CHUNK_SIZE = 10;
@@ -324,6 +337,42 @@ export async function sendChatWithRLM(params: {
     redactedItems = r.items;
   }
 
+  // 2b. Speculative templating: short-circuit common queries with zero LLM tokens
+  if (messages.length === 0) {
+    const tpl = tryTemplate(processedMessage, language === "ar" ? "ar" : "en");
+    if (tpl) {
+      optimizations.push(`template:${tpl.templateId}`);
+      const inTok = await countTokens(processedMessage);
+      const outTok = await countTokens(tpl.response);
+      return {
+        response: tpl.response,
+        routedTo: "template",
+        routingReason: `Speculative template match (${tpl.templateId}) — zero LLM tokens spent`,
+        originalTokens: inTok,
+        compressedTokens: 0,
+        responseTokens: outTok,
+        compressionRatio: 0,
+        estimatedCostSaved: estimateCost(inTok + outTok, "gpt-4o"),
+        speedupFactor: 100,
+        redactedItems,
+        cacheHit: false,
+        optimizations,
+        templateHit: true,
+        compressionLevel: 1,
+        budgetUtilizationPct: globalBudget.snapshot().utilizationPct,
+      };
+    }
+  }
+
+  // 2c. LLMLingua-style information-density pruning (target 25% reduction)
+  if (processedMessage.length >= 80) {
+    const dense = pruneByInformationDensity(processedMessage, 0.25);
+    if (dense.reductionPct > 0.05) {
+      processedMessage = dense.text;
+      optimizations.push(`density-prune(${(dense.reductionPct * 100).toFixed(0)}%)`);
+    }
+  }
+
   // 3. Semantic cache lookup (exact normalized match) — only for stateless single-turn queries
   if (messages.length === 0) {
     const hit = cacheGet(model, language, processedMessage);
@@ -378,9 +427,22 @@ export async function sendChatWithRLM(params: {
     }
   }
 
-  const systemPrompt = language === "ar"
-    ? "أنت مساعد ذكاء اصطناعي متخصص في مساعدة الشركات والحكومات. أجب باللغة العربية بشكل واضح ومهني."
-    : "You are a professional AI assistant specializing in enterprise and government workflows. Respond clearly and professionally.";
+  // Gisted system prompt — compressed key-value syntax (~3-5x smaller)
+  const systemPrompt = buildGistedSystemPrompt({
+    language: language === "ar" ? "ar" : "en",
+    style: "concise",
+    format: "md",
+  });
+
+  // Apply budget-driven compression level to history before sending
+  const budgetSnap = globalBudget.snapshot();
+  const level: CompressionLevel = budgetSnap.recommendedLevel;
+  if (level > 1 && messagesToSend.length > 1) {
+    const trimmed = applyCompressionLevel(level, messagesToSend.slice(0, -1) as Array<{ role: "user" | "assistant" | "system"; content: string }>, processedMessage);
+    messagesToSend = [...trimmed.history, messagesToSend[messagesToSend.length - 1]] as Message[];
+    optimizations.push(`budget-L${level}`);
+    logger.info({ snap: budgetSnap, note: trimmed.note }, "budget-driven compression applied");
+  }
 
   const available = getAvailableModels();
 
@@ -460,6 +522,9 @@ export async function sendChatWithRLM(params: {
     cacheSet(model, language, processedMessage, result.text, decision.model.id);
   }
 
+  // Track real consumption against the global budget
+  globalBudget.record(result.inputTokens + result.outputTokens);
+
   return {
     response: result.text,
     routedTo: decision.model.id,
@@ -473,6 +538,9 @@ export async function sendChatWithRLM(params: {
     redactedItems,
     cacheHit: false,
     optimizations,
+    templateHit: false,
+    compressionLevel: level,
+    budgetUtilizationPct: globalBudget.snapshot().utilizationPct,
   };
 }
 

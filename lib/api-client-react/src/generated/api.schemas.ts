@@ -123,6 +123,12 @@ export interface ChatResponse {
   cacheHit?: boolean;
   /** Optimization techniques applied to this request */
   optimizations?: string[];
+  /** True when the response was served from a speculative template (zero LLM call) */
+  templateHit?: boolean;
+  /** BudgetMonitor-driven compression level applied (1=normal, 2=aggressive, 3=extreme) */
+  compressionLevel?: number;
+  /** Percentage of the global token budget consumed so far in this process */
+  budgetUtilizationPct?: number;
 }
 
 export interface ChatSession {

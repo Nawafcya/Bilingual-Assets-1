@@ -132,6 +132,24 @@ export const SendChatResponse = zod.object({
     .array(zod.string())
     .optional()
     .describe("Optimization techniques applied to this request"),
+  templateHit: zod
+    .boolean()
+    .optional()
+    .describe(
+      "True when the response was served from a speculative template (zero LLM call)",
+    ),
+  compressionLevel: zod
+    .number()
+    .optional()
+    .describe(
+      "BudgetMonitor-driven compression level applied (1=normal, 2=aggressive, 3=extreme)",
+    ),
+  budgetUtilizationPct: zod
+    .number()
+    .optional()
+    .describe(
+      "Percentage of the global token budget consumed so far in this process",
+    ),
 });
 
 /**

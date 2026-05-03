@@ -145,6 +145,9 @@ router.post("/chat/send", requireAuth, async (req: AuthRequest, res): Promise<vo
     quantumCandidates: result.quantumCandidates,
     cacheHit: result.cacheHit,
     optimizations: result.optimizations,
+    templateHit: result.templateHit,
+    compressionLevel: result.compressionLevel,
+    budgetUtilizationPct: result.budgetUtilizationPct,
   });
 });
 
