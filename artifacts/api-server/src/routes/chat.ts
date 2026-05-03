@@ -77,8 +77,13 @@ router.post("/chat/send", requireAuth, async (req: AuthRequest, res): Promise<vo
       language: language ?? "ar",
       enableCompression: enableCompression ?? true,
       enableRedaction: enableRedaction ?? true,
+      userId: String(userId),
     });
   } catch (err) {
+    if (err instanceof Error && err.name === "BudgetExceededError") {
+      res.status(429).json({ error: "budget_exceeded", message: err.message });
+      return;
+    }
     const errMessage = err instanceof Error ? err.message : "AI provider call failed";
     res.status(502).json({ error: "ai_provider_failed", message: errMessage });
     return;

@@ -22,4 +22,11 @@ export const config = {
   circuitBreakerFailureThreshold: Number(process.env.CB_FAILURE_THRESHOLD ?? 3),
   circuitBreakerCooldownMs: Number(process.env.CB_COOLDOWN_MS ?? 30_000),
   enableProviderFailover: flag("ENABLE_PROVIDER_FAILOVER", true),
+  enableSessionBudget: flag("ENABLE_SESSION_BUDGET", true),
+  sessionBudgetUsd: Number(process.env.SESSION_BUDGET_USD ?? 1.0),
+  sessionBudgetWarn: Number(process.env.SESSION_BUDGET_WARN ?? 0.6),
+  sessionBudgetDowngrade: Number(process.env.SESSION_BUDGET_DOWNGRADE ?? 0.75),
+  sessionBudgetHardDowngrade: Number(process.env.SESSION_BUDGET_HARD ?? 0.85),
+  sessionBudgetCeiling: Number(process.env.SESSION_BUDGET_CEILING ?? 1.0),
+  sessionBudgetTtlMs: Number(process.env.SESSION_BUDGET_TTL_MS ?? 60 * 60 * 1000),
 };

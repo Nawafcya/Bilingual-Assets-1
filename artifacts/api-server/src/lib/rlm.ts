@@ -12,6 +12,7 @@ import { tryTemplate } from "./templates";
 import { BudgetMonitor, applyCompressionLevel, type CompressionLevel } from "./budget";
 import { withCircuitBreaker, isProviderHealthy, CircuitOpenError } from "./circuit-breaker";
 import { config } from "./config";
+import { applyBudgetDowngrade, recordSpend, dollarsForModel, BudgetExceededError } from "./session-budget";
 
 // Process-wide budget monitor (persists across requests within a process)
 const globalBudget = new BudgetMonitor(Number(process.env.TOKEN_BUDGET ?? 1_000_000));
@@ -64,6 +65,7 @@ export interface ChatResult {
   templateHit?: boolean;
   compressionLevel?: CompressionLevel;
   budgetUtilizationPct?: number;
+  sessionBudget?: import("./session-budget").SessionBudgetSnapshot;
 }
 
 const CHUNK_SIZE = 10;
@@ -373,8 +375,9 @@ export async function sendChatWithRLM(params: {
   language: string;
   enableCompression: boolean;
   enableRedaction: boolean;
+  userId?: string;
 }): Promise<ChatResult> {
-  const { messages, newMessage, model, language, enableCompression, enableRedaction } = params;
+  const { messages, newMessage, model, language, enableCompression, enableRedaction, userId } = params;
 
   const optimizations: string[] = [];
 
@@ -582,6 +585,29 @@ export async function sendChatWithRLM(params: {
 
   const decision = routeModel(processedMessage, model);
 
+  // 4b. Per-user session budget guard: may throw BudgetExceededError or force
+  // a cheaper model when the user's $ budget is running low.
+  let routingDecisionModel: ModelInfo = decision.model;
+  let budgetNote: string | null = null;
+  try {
+    const budgetDec = applyBudgetDowngrade(userId, decision.model);
+    if (budgetDec.tag) optimizations.push(budgetDec.tag);
+    if (budgetDec.downgraded) {
+      logger.info(
+        { userId, from: decision.model.id, to: budgetDec.model.id, spentUsd: budgetDec.snapshot.spentUsd, util: budgetDec.snapshot.utilizationPct },
+        "session-budget: auto-downgrade",
+      );
+      routingDecisionModel = budgetDec.model;
+      budgetNote = budgetDec.note;
+    }
+  } catch (err) {
+    if (err instanceof BudgetExceededError) {
+      logger.warn({ userId, snap: err.snapshot }, "session-budget: ceiling reached — request rejected");
+      throw err;
+    }
+    throw err;
+  }
+
   // Build a failover-ordered candidate list: same available models, ranked by
   // score for this prompt's complexity. Circuit breaker + failover loop will
   // skip OPEN providers and try the next healthy one.
@@ -590,7 +616,7 @@ export async function sendChatWithRLM(params: {
     (a, b) => scoreModelForComplexity(b, complexity) - scoreModelForComplexity(a, complexity),
   );
 
-  const dispatch = await dispatchWithFailover(decision.model, fallbackPool, systemPrompt, messagesToSend, optimizations);
+  const dispatch = await dispatchWithFailover(routingDecisionModel, fallbackPool, systemPrompt, messagesToSend, optimizations);
   const result = dispatch.result;
   const usedModel = dispatch.usedModel;
   const tokensSaved = Math.max(0, originalTokens - result.inputTokens);
@@ -605,9 +631,18 @@ export async function sendChatWithRLM(params: {
   // Track real consumption against the global budget
   globalBudget.record(result.inputTokens + result.outputTokens);
 
-  const finalReason = usedModel.id === decision.model.id
-    ? decision.reason
-    : `${decision.reason} → failed over to ${usedModel.displayName} (skipped: ${dispatch.failedModels.join(", ")})`;
+  // Track per-user session $ spend against the actually-used model's pricing
+  let sessionBudgetSnap = null;
+  if (userId) {
+    const dollars = dollarsForModel(usedModel.id, result.inputTokens + result.outputTokens);
+    sessionBudgetSnap = recordSpend(userId, dollars);
+  }
+
+  const downgradeSuffix = budgetNote ? ` · ${budgetNote}` : "";
+  const failoverSuffix = usedModel.id === routingDecisionModel.id
+    ? ""
+    : ` → failed over to ${usedModel.displayName} (skipped: ${dispatch.failedModels.join(", ")})`;
+  const finalReason = `${decision.reason}${downgradeSuffix}${failoverSuffix}`;
 
   return {
     response: result.text,
@@ -625,10 +660,12 @@ export async function sendChatWithRLM(params: {
     templateHit: false,
     compressionLevel: level,
     budgetUtilizationPct: globalBudget.snapshot().utilizationPct,
+    sessionBudget: sessionBudgetSnap ?? undefined,
   };
 }
 
 export { getAllBreakerSnapshots } from "./circuit-breaker";
+export { getSessionBudget, resetUser as resetSessionBudget, setUserBudget } from "./session-budget";
 
 export function listModelCapabilities() {
   return MODELS.map(m => ({
