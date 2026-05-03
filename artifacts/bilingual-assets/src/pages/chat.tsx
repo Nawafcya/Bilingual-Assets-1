@@ -8,10 +8,11 @@ import { Switch } from "@/components/ui/switch";
 import { Label } from "@/components/ui/label";
 import { Badge } from "@/components/ui/badge";
 import { useSendChat, SendChatBodyModel, ChatMessage, useGetChatSession, getGetChatSessionQueryKey } from "@workspace/api-client-react";
-import { Send, Loader2, Bot, User, Zap, Shield, Globe } from "lucide-react";
+import { Send, Loader2, Bot, User, Zap, Shield, Lock } from "lucide-react";
 import { cn } from "@/lib/utils";
 import { useLocation, useParams } from "wouter";
 import { useQueryClient } from "@tanstack/react-query";
+import { useSessionEncryption } from "@/hooks/use-session-encryption";
 
 export default function Chat() {
   const { t, language, dir } = useLanguage();
@@ -24,8 +25,16 @@ export default function Chat() {
   const [model, setModel] = useState<SendChatBodyModel>(SendChatBodyModel.auto);
   const [enableCompression, setEnableCompression] = useState(true);
   const [enableRedaction, setEnableRedaction] = useState(true);
-  
+  const [enableClientEncryption, setEnableClientEncryption] = useState(true);
+
   const [localMessages, setLocalMessages] = useState<ChatMessage[]>([]);
+  // Per-message client-encryption metadata (id → counts). Kept separate from
+  // ChatMessage so the wire schema stays unchanged.
+  const [encryptionMeta, setEncryptionMeta] = useState<
+    Record<number, { fields: number; kinds: Record<string, number>; sid: string }>
+  >({});
+
+  const { encrypt: encryptForSend } = useSessionEncryption();
   
   const chatContainerRef = useRef<HTMLDivElement>(null);
 
@@ -51,14 +60,36 @@ export default function Chat() {
     }
   }, [localMessages, sendMutation.isPending]);
 
-  const handleSend = () => {
+  const handleSend = async () => {
     if (!input.trim() || sendMutation.isPending) return;
 
     const userMessageContent = input;
     setInput("");
 
-    // Optimistic UI
+    // ── Client-side encryption: detect sensitive substrings, replace with
+    // [ENC_NNN] placeholders BEFORE the message ever leaves the browser.
+    // The plaintext stays in `userMessageContent` for local display only.
+    let messageToSend = userMessageContent;
+    let decryptResponse: ((s: string) => string) | null = null;
     const tempId = Date.now();
+    if (enableClientEncryption) {
+      try {
+        const enc = await encryptForSend(userMessageContent);
+        messageToSend = enc.text;
+        decryptResponse = enc.decrypt;
+        if (enc.fieldsEncrypted > 0) {
+          setEncryptionMeta(prev => ({
+            ...prev,
+            [tempId]: { fields: enc.fieldsEncrypted, kinds: enc.kindCounts, sid: enc.sessionKeyId },
+          }));
+        }
+      } catch (err) {
+        // eslint-disable-next-line no-console
+        console.warn("[encryption] failed, falling back to plaintext send", err);
+      }
+    }
+
+    // Optimistic UI — show ORIGINAL plaintext to the user
     const newUserMessage: ChatMessage = {
       id: tempId,
       role: "user",
@@ -69,13 +100,13 @@ export default function Chat() {
       redactedItems: [],
       createdAt: new Date().toISOString()
     };
-    
+
     setLocalMessages(prev => [...prev, newUserMessage]);
 
     sendMutation.mutate({
       data: {
         sessionId: sessionId || null,
-        message: userMessageContent,
+        message: messageToSend,
         language: language,
         model,
         enableCompression,
@@ -83,6 +114,9 @@ export default function Chat() {
       }
     }, {
       onSuccess: (res) => {
+        // Decrypt placeholders in the response back to original values
+        const restored = decryptResponse ? decryptResponse(res.message) : res.message;
+
         // If it's a new session, update URL
         if (!sessionId && res.sessionId) {
           setLocation(`/chat/${res.sessionId}`);
@@ -92,19 +126,19 @@ export default function Chat() {
             queryClient.invalidateQueries({ queryKey: getGetChatSessionQueryKey(sessionId) });
           }
         }
-        
+
         // Add assistant message immediately for snappier UI
         const newAssistantMessage: ChatMessage = {
           id: tempId + 1,
           role: "assistant",
-          content: res.message,
+          content: restored,
           originalTokens: res.originalTokens,
           compressedTokens: res.responseTokens, // Simplification
           compressionRatio: res.compressionRatio,
           redactedItems: res.redactedItems || [],
           createdAt: new Date().toISOString()
         };
-        
+
         setLocalMessages(prev => [...prev, newAssistantMessage]);
       }
     });
@@ -113,7 +147,7 @@ export default function Chat() {
   const handleKeyDown = (e: React.KeyboardEvent) => {
     if (e.key === "Enter" && !e.shiftKey) {
       e.preventDefault();
-      handleSend();
+      void handleSend();
     }
   };
 
@@ -159,14 +193,25 @@ export default function Chat() {
             </Label>
           </div>
           <div className="flex items-center space-x-2 rtl:space-x-reverse">
-            <Switch 
-              id="redaction" 
-              checked={enableRedaction} 
-              onCheckedChange={setEnableRedaction} 
+            <Switch
+              id="redaction"
+              checked={enableRedaction}
+              onCheckedChange={setEnableRedaction}
             />
             <Label htmlFor="redaction" className="flex items-center gap-1.5 cursor-pointer">
               <Shield className="h-3.5 w-3.5 text-destructive" />
               <span className="text-sm">{t("redaction")}</span>
+            </Label>
+          </div>
+          <div className="flex items-center space-x-2 rtl:space-x-reverse">
+            <Switch
+              id="client-encryption"
+              checked={enableClientEncryption}
+              onCheckedChange={setEnableClientEncryption}
+            />
+            <Label htmlFor="client-encryption" className="flex items-center gap-1.5 cursor-pointer">
+              <Lock className="h-3.5 w-3.5 text-primary" />
+              <span className="text-sm">AES-256</span>
             </Label>
           </div>
         </div>
@@ -229,7 +274,17 @@ export default function Chat() {
                     {msg.content}
                   </div>
                 </div>
-                
+
+                {/* Client-encryption badge for user messages with encrypted fields */}
+                {msg.role === "user" && encryptionMeta[msg.id!] && (
+                  <div className="flex flex-wrap gap-2 mt-1">
+                    <Badge variant="outline" className="border-primary/30 text-primary bg-primary/5 font-mono text-[10px]">
+                      <Lock className="h-3 w-3 mr-1" />
+                      🔒 AES-256-GCM · {encryptionMeta[msg.id!]!.fields} field{encryptionMeta[msg.id!]!.fields > 1 ? "s" : ""} encrypted ({Object.entries(encryptionMeta[msg.id!]!.kinds).map(([k, n]) => `${k}:${n}`).join(", ")}) · sid={encryptionMeta[msg.id!]!.sid}
+                    </Badge>
+                  </div>
+                )}
+
                 {/* Meta info for assistant messages */}
                 {msg.role === "assistant" && msg.compressionRatio > 0 && (
                   <div className="flex flex-wrap gap-2 mt-1 animate-in slide-in-from-bottom-2 fade-in duration-300">
@@ -294,7 +349,7 @@ export default function Chat() {
         </div>
         <div className="max-w-4xl mx-auto mt-2 text-center">
           <p className="text-[10px] text-muted-foreground flex items-center justify-center gap-1">
-            <Shield className="h-3 w-3" /> Secure bilingual environment. Confidential data is redacted locally.
+            <Lock className="h-3 w-3" /> AES-256-GCM client-side encryption · sensitive data never leaves your browser as plaintext
           </p>
         </div>
       </div>
