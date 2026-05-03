@@ -230,8 +230,6 @@ function AppLayout({ children }: { children: React.ReactNode }) {
   );
 }
 
-// Rest of App.tsx implementation...
-
 export default function App() {
   const queryClient = new QueryClient({
     defaultOptions: {
