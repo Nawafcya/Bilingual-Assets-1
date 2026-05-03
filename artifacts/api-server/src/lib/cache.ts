@@ -16,6 +16,22 @@ interface CacheEntry {
 // oldest key in iteration order is genuinely the least-recently-used.
 const store = new Map<string, CacheEntry>();
 
+const counters = {
+  exactHits: 0,
+  vectorHits: 0,
+  misses: 0,
+  sets: 0,
+  evictions: 0,
+};
+
+export function resetCacheStats(): void {
+  counters.exactHits = 0;
+  counters.vectorHits = 0;
+  counters.misses = 0;
+  counters.sets = 0;
+  counters.evictions = 0;
+}
+
 // ─────────────────────────────────────────────────────────────────────────────
 // Hash-trick sentence embedding (pure JS, no model download required).
 //
@@ -102,6 +118,7 @@ function evictIfFull() {
     const oldest = store.keys().next();
     if (oldest.done) break;
     store.delete(oldest.value);
+    counters.evictions++;
   }
 }
 
@@ -125,12 +142,14 @@ export function cacheGet(modelHint: string, language: string, query: string): Ca
   const normalized = normalize(query);
   const key = buildKey(modelHint, language, normalized);
   const hit = store.get(key);
-  if (!hit) return null;
+  if (!hit) { counters.misses++; return null; }
   if (hit.expiresAt < Date.now()) {
     store.delete(key);
+    counters.misses++;
     return null;
   }
   touch(key, hit);
+  counters.exactHits++;
   return hit;
 }
 
@@ -155,11 +174,12 @@ export function cacheGetSimilar(
   const exactHit = store.get(exact);
   if (exactHit && exactHit.expiresAt >= Date.now()) {
     touch(exact, exactHit);
+    counters.exactHits++;
     return { ...exactHit, similarity: 1.0, matchedQuery: exactHit.normalizedQuery };
   }
   if (exactHit) store.delete(exact);
 
-  if (!config.enableVectorCache) return null;
+  if (!config.enableVectorCache) { counters.misses++; return null; }
 
   // 2. Cosine similarity scan over same-scope entries
   const queryVec = embed(normalized);
@@ -174,13 +194,15 @@ export function cacheGetSimilar(
       best = { entry, score: s, key: k };
     }
   }
-  if (!best) return null;
+  if (!best) { counters.misses++; return null; }
   touch(best.key, best.entry);
+  counters.vectorHits++;
   return { ...best.entry, similarity: best.score, matchedQuery: best.entry.normalizedQuery };
 }
 
 export function cacheSet(modelHint: string, language: string, query: string, response: string, routedTo: string): void {
   if (!config.enableSemanticCache) return;
+  counters.sets++;
   const normalized = normalize(query);
   const key = buildKey(modelHint, language, normalized);
   if (store.has(key)) store.delete(key);
@@ -200,5 +222,18 @@ export function cacheClear(): void {
 }
 
 export function cacheStats() {
-  return { size: store.size, max: config.cacheMaxEntries };
+  const totalLookups = counters.exactHits + counters.vectorHits + counters.misses;
+  const hits = counters.exactHits + counters.vectorHits;
+  return {
+    size: store.size,
+    max: config.cacheMaxEntries,
+    exactHits: counters.exactHits,
+    vectorHits: counters.vectorHits,
+    misses: counters.misses,
+    sets: counters.sets,
+    evictions: counters.evictions,
+    hitRate: totalLookups > 0 ? Math.round((hits / totalLookups) * 1000) / 10 : 0,
+    similarityThreshold: config.vectorCacheSimilarity,
+    embedDim: EMBED_DIM,
+  };
 }
