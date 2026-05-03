@@ -34,4 +34,3 @@ externalPort = 3000
 [userenv]
 
 [userenv.shared]
-JWT_SECRET = "05d067d72ec1c86e717bfd6f570d00471e6bd9017bd57e7db081cea579ab1a108f0a73ce883c7397afb60c8635ca062b"
