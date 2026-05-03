@@ -8,6 +8,8 @@ interface CacheEntry {
   expiresAt: number;
 }
 
+// JS Map iteration order = insertion order. We re-insert on every read so the
+// oldest key in iteration order is genuinely the least-recently-used.
 const store = new Map<string, CacheEntry>();
 
 function normalize(text: string): string {
@@ -18,19 +20,16 @@ function hashKey(modelHint: string, language: string, normalized: string): strin
   return crypto.createHash("sha256").update(`${modelHint}|${language}|${normalized}`).digest("hex");
 }
 
-function evictExpired() {
-  const now = Date.now();
-  for (const [k, v] of store) if (v.expiresAt < now) store.delete(k);
+function evictIfFull() {
   while (store.size > config.cacheMaxEntries) {
-    const first = store.keys().next().value;
-    if (!first) break;
-    store.delete(first);
+    const oldest = store.keys().next();
+    if (oldest.done) break;
+    store.delete(oldest.value);
   }
 }
 
 export function cacheGet(modelHint: string, language: string, query: string): CacheEntry | null {
   if (!config.enableSemanticCache) return null;
-  evictExpired();
   const key = hashKey(modelHint, language, normalize(query));
   const hit = store.get(key);
   if (!hit) return null;
@@ -38,19 +37,27 @@ export function cacheGet(modelHint: string, language: string, query: string): Ca
     store.delete(key);
     return null;
   }
+  // True LRU: re-insert moves to the end of iteration order
+  store.delete(key);
+  store.set(key, hit);
   return hit;
 }
 
 export function cacheSet(modelHint: string, language: string, query: string, response: string, routedTo: string): void {
   if (!config.enableSemanticCache) return;
   const key = hashKey(modelHint, language, normalize(query));
+  if (store.has(key)) store.delete(key);
   store.set(key, {
     key,
     response,
     routedTo,
     expiresAt: Date.now() + config.cacheTtlSec * 1000,
   });
-  evictExpired();
+  evictIfFull();
+}
+
+export function cacheClear(): void {
+  store.clear();
 }
 
 export function cacheStats() {

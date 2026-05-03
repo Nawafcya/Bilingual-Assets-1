@@ -298,11 +298,23 @@ export async function sendChatWithRLM(params: {
 
   const optimizations: string[] = [];
 
-  // 1. Local preprocessing: filler-word strip + JSON minify + JSON→CSV
+  // 1. Local preprocessing: filler-word strip + whitespace + JSON minify + CSV + long-input truncation
   const pre = preprocessUserInput(newMessage);
   let processedMessage = pre.text;
-  if (pre.text !== newMessage) optimizations.push("filler-strip+json-minify");
+  if (pre.fillerStripped) optimizations.push("filler-strip");
   if (pre.jsonToCsv) optimizations.push("json-to-csv");
+  if (pre.truncated) optimizations.push(`long-input-truncate(${pre.originalLength}->${pre.finalLength})`);
+  if (pre.finalLength < pre.originalLength && !pre.fillerStripped && !pre.jsonToCsv && !pre.truncated) {
+    optimizations.push("whitespace-collapse");
+  }
+  logger.debug({
+    op: "preprocessor",
+    before: newMessage.slice(0, 200),
+    after: processedMessage.slice(0, 200),
+    originalLength: pre.originalLength,
+    finalLength: pre.finalLength,
+    saved: pre.originalLength - pre.finalLength,
+  }, "preprocess complete");
 
   // 2. Sensitive data redaction (server-side; client-side gate also planned)
   let redactedItems: string[] = [];

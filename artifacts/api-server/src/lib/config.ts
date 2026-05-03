@@ -11,6 +11,7 @@ export const config = {
   enableSemanticCache: flag("ENABLE_SEMANTIC_CACHE", true),
   enableTfidfPruning: flag("ENABLE_TFIDF_PRUNING", true),
   enableTiktoken: flag("ENABLE_TIKTOKEN", true),
+  enableLongInputTruncation: flag("ENABLE_LONG_INPUT_TRUNCATION", true),
   cacheTtlSec: Number(process.env.CACHE_TTL_SEC ?? 3600),
   cacheMaxEntries: Number(process.env.CACHE_MAX_ENTRIES ?? 500),
   pruningKeepMostRecent: Number(process.env.PRUNING_KEEP_RECENT ?? 2),

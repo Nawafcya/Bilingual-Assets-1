@@ -1,0 +1,158 @@
+Act as a Senior AI Systems Architect & Token Optimization Expert.
+
+I am building a chat-based encryption project using Claude and OpenAI APIs. My goal is extreme token optimization: 10x cheaper, 10x faster, 10x better.
+
+Build a complete production-ready Python/FastAPI middleware system that implements ALL of the following optimization layers in order:
+
+═══════════════════════════════════════
+LAYER 1: QUICK WINS (Must implement first)
+═══════════════════════════════════════
+
+1. Prompt Caching Optimizer:
+- Structure every API request so the heavy static System Prompt (encryption rules) is ALWAYS first and unchanged
+- This forces OpenAI/Anthropic's KV-cache to trigger on every repeated request
+- Add a flag in logs: "CACHE_HIT: YES/NO" and estimated tokens saved
+- For Anthropic: use cache_control breakpoints. For OpenAI: ensure prompt prefix is identical across requests
+
+2. Semantic Caching Layer (Redis):
+- Before every API call, hash the cleaned user query using SHA-256
+- Check Redis for an existing response (TTL = 1 hour)
+- If found → return immediately, log "SEMANTIC_CACHE_HIT: 100% tokens saved"
+- If not found → proceed to API, then store result in Redis
+- Also implement vector similarity caching: embed the query using a lightweight model, compare cosine similarity > 0.95 with stored embeddings → treat as cache hit
+
+3. Smart Model Router:
+- Classify every incoming request BEFORE sending to the LLM:
+  - SHORT / GREETING / SIMPLE → route to gpt-4o-mini or claude-haiku (cheapest)
+  - MEDIUM / GENERAL → route to gpt-4o or claude-sonnet
+  - COMPLEX / ENCRYPTION-SPECIFIC → route to main model
+- Use query length + keyword matching for classification
+- Log which model was selected and estimated cost difference
+
+═══════════════════════════════════════
+LAYER 2: ADVANCED COMPRESSION
+═══════════════════════════════════════
+
+4. LLMLingua-2 Prompt Compression:
+- Integrate the LLMLingua-2 library (pip install llmlingua)
+- Apply compression ONLY on old conversation history (not the last 2 messages)
+- Target compression ratio: 3x-5x on history
+- Log: "BEFORE: X tokens | AFTER: Y tokens | SAVED: Z tokens"
+- If LLMLingua is unavailable, fallback to TF-IDF extractive summarization
+
+5. Lightweight NLP Pre-processor (Filler Word Removal):
+- Use regex to strip conversational noise BEFORE token counting:
+  - Filler words: "please", "can you", "I would like to", "thank you", "actually", "basically", "just", "maybe"
+  - Excessive punctuation, double spaces, newlines
+- Log "Before vs After" cleaning with character count difference
+- Also strip redundant whitespace from JSON payloads (minify JSON inputs)
+
+6. Priority Context Manager (Smart Pruning, NOT simple truncation):
+- Maintain a conversation buffer with 3 priority levels:
+  - PRIORITY 1 (always kept): System Prompt + last 2 messages
+  - PRIORITY 2 (kept if relevant): Messages semantically similar to current query (TF-IDF cosine similarity > 0.4)
+  - PRIORITY 3 (summarized or dropped): Old messages with low relevance
+- Never exceed 60% of model context window for history
+
+7. CSV-over-JSON Data Transformer:
+- If the user sends structured/tabular data in JSON format, auto-convert it to CSV string
+- Add micro-instruction to system prompt: "Data is in CSV format; first row = headers"
+- Log estimated token savings from JSON→CSV conversion
+
+═══════════════════════════════════════
+LAYER 3: NUCLEAR OPTIONS
+═══════════════════════════════════════
+
+8. Token Budget Monitor (BudgetMonitor Class):
+- Use tiktoken locally to count tokens BEFORE every API call
+- Implement 3 compression levels that auto-trigger:
+  - Level 1 - Normal (< 4000 tokens): Basic pruning only
+  - Level 2 - Aggressive (4000-7000 tokens): Summarize all history into 1 paragraph using cheap model
+  - Level 3 - Extreme (> 7000 tokens): Keep only current message + 10-word context summary
+- Track and display: total tokens used, total cost ($), tokens saved per session
+
+9. Speculative Pre-classification (Local Handler):
+- Before ANY API call, check if the request matches a pre-defined encryption template:
+  - "encrypt this text" → use template response + fill in output
+  - "what is AES?" → return from local knowledge base, 0 tokens used
+  - "decrypt this" → check if it can be handled by a tiny local model (Ollama if available)
+- If handled locally → log "LOCAL_HANDLER: 100% tokens saved"
+
+10. Gist-Style System Prompt (Compressed Syntax):
+- Rewrite the System Prompt using compressed key-value notation instead of natural language:
+  Example: Instead of "You are an encryption assistant that helps users..."
+  Use: "ROLE:encryption-expert | LANG:ar+en | FORMAT:json-only | RULES:encrypt-first,verify-second"
+- Add a small grammar key at the top so the model understands the shorthand
+- Target: reduce system prompt size by 30-40%
+
+11. Structured Output Enforcement:
+- Always use response_format={"type": "json_object"} for encryption tasks
+- Set strict max_tokens per task type:
+  - Simple encryption: max_tokens=200
+  - Complex analysis: max_tokens=500
+  - Explanation: max_tokens=300
+- Add stop sequences: ["\n\n", "```"] to halt generation early
+
+═══════════════════════════════════════
+SYSTEM REQUIREMENTS
+═══════════════════════════════════════
+
+Project Structure:
+/project
+  main.py              # FastAPI server, ties everything together
+  config.py            # Feature flags (ENABLE_CACHING=True, ENABLE_COMPRESSION=True, etc.)
+  /modules
+    cache_layer.py     # Redis semantic cache + vector similarity
+    model_router.py    # Smart model classification and routing
+    preprocessor.py    # Filler word removal + JSON minifier
+    compressor.py      # LLMLingua-2 + TF-IDF fallback
+    context_manager.py # Priority buffer + smart pruning
+    budget_monitor.py  # Tiktoken counter + 3-level compression trigger
+    local_handler.py   # Template matcher + local knowledge base
+    request_builder.py # Final API request assembler (Static-First rule)
+  /tests
+    test_all_modules.py # Unit tests for every module
+  requirements.txt
+
+Technical Stack:
+- FastAPI + Pydantic for API structure
+- Redis for semantic caching
+- tiktoken for local token counting
+- llmlingua for prompt compression
+- sentence-transformers for embedding similarity
+- Both OpenAI SDK and Anthropic SDK
+
+Config Flags in config.py (all toggleable):
+ENABLE_PROMPT_CACHING = True
+ENABLE_SEMANTIC_CACHE = True
+ENABLE_MODEL_ROUTING = True
+ENABLE_LLMLINGUA = True
+ENABLE_FILLER_REMOVAL = True
+ENABLE_PRIORITY_PRUNING = True
+ENABLE_CSV_TRANSFORMER = True
+ENABLE_BUDGET_MONITOR = True
+ENABLE_LOCAL_HANDLER = True
+ENABLE_GIST_PROMPT = True
+ENABLE_STRUCTURED_OUTPUT = True
+
+Logging Requirements:
+After every request, print a "Token Savings Report":
+━━━━━━━━━━━━━━━━━━━━━━━━━━
+📊 TOKEN SAVINGS REPORT
+━━━━━━━━━━━━━━━━━━━━━━━━━━
+Raw tokens (no optimization): XXXX
+Tokens after optimization:    XXXX
+Total saved:                  XXXX (XX%)
+Cache hit:                    YES/NO
+Model used:                   gpt-4o-mini
+Compression level triggered:  Level 1
+Estimated cost saved:         $0.00X
+━━━━━━━━━━━━━━━━━━━━━━━━━━
+
+Important Notes:
+- Every module must work independently (if one fails, skip it and continue)
+- Arabic text must be fully supported in all modules
+- Add clear comments in every function explaining HOW it saves tokens
+- The system must support both Claude (Anthropic) and OpenAI APIs simultaneously
+
+Please generate the complete folder structure and full code for every file. Start with main.py, then config.py, then each module in order.
