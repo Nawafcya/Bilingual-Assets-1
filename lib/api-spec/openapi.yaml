@@ -3,20 +3,27 @@ info:
   # Do not change the title, if the title changes, the import paths will be broken
   title: Api
   version: 0.1.0
-  description: API specification
+  description: Bilingual Assets Platform API
 servers:
   - url: /api
     description: Base API path
 tags:
   - name: health
     description: Health operations
+  - name: auth
+    description: Authentication operations
+  - name: chat
+    description: AI chat with RLM compression
+  - name: assets
+    description: Digital asset management
+  - name: usage
+    description: Token usage and analytics
 paths:
   /healthz:
     get:
       operationId: healthCheck
       tags: [health]
       summary: Health check
-      description: Returns server health status
       responses:
         "200":
           description: Healthy
@@ -24,13 +31,652 @@ paths:
             application/json:
               schema:
                 $ref: "#/components/schemas/HealthStatus"
+
+  /auth/register:
+    post:
+      operationId: register
+      tags: [auth]
+      summary: Register a new organization account
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/RegisterBody"
+      responses:
+        "201":
+          description: Account created
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/AuthResponse"
+        "400":
+          description: Validation error
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorResponse"
+        "409":
+          description: Email already exists
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorResponse"
+
+  /auth/login:
+    post:
+      operationId: login
+      tags: [auth]
+      summary: Login to existing account
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/LoginBody"
+      responses:
+        "200":
+          description: Login successful
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/AuthResponse"
+        "401":
+          description: Invalid credentials
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorResponse"
+
+  /auth/me:
+    get:
+      operationId: getMe
+      tags: [auth]
+      summary: Get current user profile
+      security:
+        - bearerAuth: []
+      responses:
+        "200":
+          description: Current user
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/User"
+        "401":
+          description: Unauthorized
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorResponse"
+
+  /chat/send:
+    post:
+      operationId: sendChat
+      tags: [chat]
+      summary: Send a chat message with RLM compression
+      security:
+        - bearerAuth: []
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/SendChatBody"
+      responses:
+        "200":
+          description: AI response with compression stats
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ChatResponse"
+        "401":
+          description: Unauthorized
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorResponse"
+
+  /chat/sessions:
+    get:
+      operationId: listChatSessions
+      tags: [chat]
+      summary: List all chat sessions for current user
+      security:
+        - bearerAuth: []
+      responses:
+        "200":
+          description: List of sessions
+          content:
+            application/json:
+              schema:
+                type: array
+                items:
+                  $ref: "#/components/schemas/ChatSession"
+
+  /chat/sessions/{sessionId}:
+    get:
+      operationId: getChatSession
+      tags: [chat]
+      summary: Get messages in a session
+      security:
+        - bearerAuth: []
+      parameters:
+        - name: sessionId
+          in: path
+          required: true
+          schema:
+            type: string
+      responses:
+        "200":
+          description: Session messages
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ChatSessionDetail"
+        "404":
+          description: Session not found
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorResponse"
+
+  /assets:
+    get:
+      operationId: listAssets
+      tags: [assets]
+      summary: List all assets
+      security:
+        - bearerAuth: []
+      parameters:
+        - name: search
+          in: query
+          schema:
+            type: string
+        - name: type
+          in: query
+          schema:
+            type: string
+            enum: [pdf, docx, image, text, other]
+        - name: lang
+          in: query
+          schema:
+            type: string
+            enum: [ar, en, both]
+      responses:
+        "200":
+          description: List of assets
+          content:
+            application/json:
+              schema:
+                type: array
+                items:
+                  $ref: "#/components/schemas/Asset"
+
+    post:
+      operationId: createAsset
+      tags: [assets]
+      summary: Upload a new asset
+      security:
+        - bearerAuth: []
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/CreateAssetBody"
+      responses:
+        "201":
+          description: Asset created
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Asset"
+
+  /assets/{id}:
+    get:
+      operationId: getAsset
+      tags: [assets]
+      summary: Get a single asset
+      security:
+        - bearerAuth: []
+      parameters:
+        - name: id
+          in: path
+          required: true
+          schema:
+            type: integer
+      responses:
+        "200":
+          description: Asset detail
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Asset"
+        "404":
+          description: Not found
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorResponse"
+
+    put:
+      operationId: updateAsset
+      tags: [assets]
+      summary: Update an asset
+      security:
+        - bearerAuth: []
+      parameters:
+        - name: id
+          in: path
+          required: true
+          schema:
+            type: integer
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/UpdateAssetBody"
+      responses:
+        "200":
+          description: Asset updated
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Asset"
+
+    delete:
+      operationId: deleteAsset
+      tags: [assets]
+      summary: Delete an asset
+      security:
+        - bearerAuth: []
+      parameters:
+        - name: id
+          in: path
+          required: true
+          schema:
+            type: integer
+      responses:
+        "204":
+          description: Deleted
+
+  /usage/stats:
+    get:
+      operationId: getUsageStats
+      tags: [usage]
+      summary: Get token usage statistics
+      security:
+        - bearerAuth: []
+      parameters:
+        - name: period
+          in: query
+          schema:
+            type: string
+            enum: [day, week, month]
+            default: week
+      responses:
+        "200":
+          description: Usage statistics
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/UsageStats"
+
+  /usage/summary:
+    get:
+      operationId: getUsageSummary
+      tags: [usage]
+      summary: Get high-level usage summary (totals, savings, compression ratio)
+      security:
+        - bearerAuth: []
+      responses:
+        "200":
+          description: Usage summary
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/UsageSummary"
+
 components:
+  securitySchemes:
+    bearerAuth:
+      type: http
+      scheme: bearer
+      bearerFormat: JWT
+
   schemas:
     HealthStatus:
       type: object
       properties:
         status:
           type: string
-      required:
-        - status
+      required: [status]
 
+    ErrorResponse:
+      type: object
+      properties:
+        error:
+          type: string
+        message:
+          type: string
+      required: [error]
+
+    RegisterBody:
+      type: object
+      properties:
+        email:
+          type: string
+          format: email
+        password:
+          type: string
+          minLength: 8
+        organizationName:
+          type: string
+        language:
+          type: string
+          enum: [ar, en]
+          default: ar
+      required: [email, password, organizationName]
+
+    LoginBody:
+      type: object
+      properties:
+        email:
+          type: string
+          format: email
+        password:
+          type: string
+      required: [email, password]
+
+    AuthResponse:
+      type: object
+      properties:
+        token:
+          type: string
+        user:
+          $ref: "#/components/schemas/User"
+      required: [token, user]
+
+    User:
+      type: object
+      properties:
+        id:
+          type: integer
+        email:
+          type: string
+        organizationName:
+          type: string
+        language:
+          type: string
+          enum: [ar, en]
+        role:
+          type: string
+          enum: [admin, member]
+        createdAt:
+          type: string
+          format: date-time
+      required: [id, email, organizationName, language, role, createdAt]
+
+    SendChatBody:
+      type: object
+      properties:
+        sessionId:
+          type: string
+          nullable: true
+        message:
+          type: string
+        language:
+          type: string
+          enum: [ar, en]
+          default: ar
+        model:
+          type: string
+          enum: [gpt-4o, gpt-4o-mini, claude-sonnet, claude-haiku]
+          default: gpt-4o-mini
+        enableCompression:
+          type: boolean
+          default: true
+        enableRedaction:
+          type: boolean
+          default: true
+      required: [message]
+
+    ChatResponse:
+      type: object
+      properties:
+        sessionId:
+          type: string
+        message:
+          type: string
+        model:
+          type: string
+        originalTokens:
+          type: integer
+        compressedTokens:
+          type: integer
+        responseTokens:
+          type: integer
+        compressionRatio:
+          type: number
+        estimatedCostSaved:
+          type: number
+        redactedItems:
+          type: array
+          items:
+            type: string
+        language:
+          type: string
+      required: [sessionId, message, model, originalTokens, compressedTokens, responseTokens, compressionRatio, estimatedCostSaved, redactedItems, language]
+
+    ChatSession:
+      type: object
+      properties:
+        id:
+          type: string
+        title:
+          type: string
+        messageCount:
+          type: integer
+        totalTokensSaved:
+          type: integer
+        model:
+          type: string
+        lastMessageAt:
+          type: string
+          format: date-time
+        createdAt:
+          type: string
+          format: date-time
+      required: [id, title, messageCount, totalTokensSaved, model, createdAt]
+
+    ChatSessionDetail:
+      type: object
+      properties:
+        session:
+          $ref: "#/components/schemas/ChatSession"
+        messages:
+          type: array
+          items:
+            $ref: "#/components/schemas/ChatMessage"
+      required: [session, messages]
+
+    ChatMessage:
+      type: object
+      properties:
+        id:
+          type: integer
+        role:
+          type: string
+          enum: [user, assistant]
+        content:
+          type: string
+        originalTokens:
+          type: integer
+        compressedTokens:
+          type: integer
+        compressionRatio:
+          type: number
+        redactedItems:
+          type: array
+          items:
+            type: string
+        createdAt:
+          type: string
+          format: date-time
+      required: [id, role, content, originalTokens, compressedTokens, compressionRatio, redactedItems, createdAt]
+
+    Asset:
+      type: object
+      properties:
+        id:
+          type: integer
+        titleAr:
+          type: string
+        titleEn:
+          type: string
+        descriptionAr:
+          type: string
+          nullable: true
+        descriptionEn:
+          type: string
+          nullable: true
+        fileType:
+          type: string
+          enum: [pdf, docx, image, text, other]
+        fileUrl:
+          type: string
+          nullable: true
+        fileSize:
+          type: integer
+          nullable: true
+        tags:
+          type: array
+          items:
+            type: string
+        isConfidential:
+          type: boolean
+        language:
+          type: string
+          enum: [ar, en, both]
+        createdAt:
+          type: string
+          format: date-time
+        updatedAt:
+          type: string
+          format: date-time
+      required: [id, titleAr, titleEn, fileType, tags, isConfidential, language, createdAt, updatedAt]
+
+    CreateAssetBody:
+      type: object
+      properties:
+        titleAr:
+          type: string
+        titleEn:
+          type: string
+        descriptionAr:
+          type: string
+          nullable: true
+        descriptionEn:
+          type: string
+          nullable: true
+        fileType:
+          type: string
+          enum: [pdf, docx, image, text, other]
+        fileUrl:
+          type: string
+          nullable: true
+        fileSize:
+          type: integer
+          nullable: true
+        tags:
+          type: array
+          items:
+            type: string
+          default: []
+        isConfidential:
+          type: boolean
+          default: false
+        language:
+          type: string
+          enum: [ar, en, both]
+          default: both
+      required: [titleAr, titleEn, fileType]
+
+    UpdateAssetBody:
+      type: object
+      properties:
+        titleAr:
+          type: string
+        titleEn:
+          type: string
+        descriptionAr:
+          type: string
+          nullable: true
+        descriptionEn:
+          type: string
+          nullable: true
+        tags:
+          type: array
+          items:
+            type: string
+        isConfidential:
+          type: boolean
+        language:
+          type: string
+          enum: [ar, en, both]
+
+    UsageStats:
+      type: object
+      properties:
+        period:
+          type: string
+        data:
+          type: array
+          items:
+            $ref: "#/components/schemas/UsageDataPoint"
+      required: [period, data]
+
+    UsageDataPoint:
+      type: object
+      properties:
+        date:
+          type: string
+        originalTokens:
+          type: integer
+        compressedTokens:
+          type: integer
+        tokensSaved:
+          type: integer
+        estimatedCost:
+          type: number
+        estimatedSavings:
+          type: number
+        requestCount:
+          type: integer
+      required: [date, originalTokens, compressedTokens, tokensSaved, estimatedCost, estimatedSavings, requestCount]
+
+    UsageSummary:
+      type: object
+      properties:
+        totalRequests:
+          type: integer
+        totalOriginalTokens:
+          type: integer
+        totalCompressedTokens:
+          type: integer
+        totalTokensSaved:
+          type: integer
+        averageCompressionRatio:
+          type: number
+        totalCostSaved:
+          type: number
+        totalCost:
+          type: number
+        totalAssets:
+          type: integer
+        totalSessions:
+          type: integer
+        topModel:
+          type: string
+      required: [totalRequests, totalOriginalTokens, totalCompressedTokens, totalTokensSaved, averageCompressionRatio, totalCostSaved, totalCost, totalAssets, totalSessions, topModel]

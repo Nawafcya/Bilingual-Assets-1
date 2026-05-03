@@ -1,0 +1,31 @@
+kind = "web"
+previewPath = "/"
+title = "Bilingual Assets Platform"
+version = "1.0.0"
+id = "artifacts/bilingual-assets"
+router = "path"
+
+[[integratedSkills]]
+name = "react-vite"
+version = "1.0.0"
+
+[[services]]
+name = "web"
+paths = [ "/" ]
+localPort = 21306
+
+[services.development]
+run = "pnpm --filter @workspace/bilingual-assets run dev"
+
+[services.production]
+build = [ "pnpm", "--filter", "@workspace/bilingual-assets", "run", "build" ]
+publicDir = "artifacts/bilingual-assets/dist/public"
+serve = "static"
+
+[[services.production.rewrites]]
+from = "/*"
+to = "/index.html"
+
+[services.env]
+PORT = "21306"
+BASE_PATH = "/"
