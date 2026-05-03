@@ -1,0 +1,641 @@
+Act as a Senior QA Automation Engineer + Full Stack Developer + AI Systems Architect + Cryptography Expert.
+
+My project is a Python/FastAPI middleware that:
+1. Takes a user prompt
+2. Encrypts sensitive user data BEFORE it leaves the system
+3. Applies Chat Compression + Token Optimization
+4. Routes the compressed+encrypted prompt to the correct LLM API (Claude/OpenAI)
+5. Decrypts and returns the response to the user
+
+The system also needs a simple web frontend (HTML/CSS/JS) served directly from FastAPI.
+
+════════════════════════════════════════════
+PART 0: ENCRYPTION LAYER (Add First - Highest Priority)
+════════════════════════════════════════════
+
+Build a complete encryption system that protects user data BEFORE it reaches any external API.
+
+Architecture:
+- Every user prompt passes through the encryption layer FIRST
+- Sensitive data is identified, encrypted, sent to LLM, then decrypted on return
+- The LLM never sees raw sensitive data
+
+Module: /modules/encryption_layer.py
+
+Implement these encryption components:
+
+1. Sensitive Data Detector:
+- Automatically detect and tag sensitive fields before encryption:
+ - Personal names
+ - Email addresses (regex)
+ - Phone numbers (Arabic + international formats)
+ - National ID numbers
+ - Credit card numbers
+ - API keys / passwords in text
+ - IP addresses
+ - Dates of birth
+ - Location data
+- Tag each detected item with a placeholder: [ENCRYPTED_001], [ENCRYPTED_002], etc.
+- Keep a local session map: {[ENCRYPTED_001]: "original_value"}
+
+2. Encryption Engine:
+- Use AES-256-GCM for symmetric encryption (fastest + most secure)
+- Use RSA-2048 for key exchange
+- Generate a unique session key per user session
+- Encrypt only the sensitive tagged fields, not the entire prompt
+- The prompt structure and context remain readable for the LLM
+- Add HMAC-SHA256 signature to detect tampering
+
+3. Decryption Engine:
+- On LLM response return, scan for placeholder tags
+- Replace [ENCRYPTED_001] etc. back with original values
+- Verify HMAC signature before decryption
+- If signature mismatch → reject response, log security alert
+
+4. Key Management:
+- Generate fresh AES key per session
+- Store keys in memory only (never on disk)
+- Auto-expire keys after session ends or 30 minutes
+- Never log encryption keys
+- Add key rotation every N requests (configurable in config.py)
+
+5. Encryption Config Flags (add to config.py):
+ENABLE_ENCRYPTION = True
+ENCRYPT_PII = True
+ENCRYPT_API_KEYS_IN_PROMPT = True
+ENCRYPTION_ALGORITHM = "AES-256-GCM"
+KEY_ROTATION_EVERY_N_REQUESTS = 50
+SESSION_KEY_TTL_MINUTES = 30
+LOG_SECURITY_EVENTS = True
+
+6. Security Logging:
+- Log every encryption/decryption event (without logging the actual data)
+- Log: timestamp, session_id, fields_encrypted_count, algorithm_used
+- Alert if: decryption fails, HMAC mismatch, suspicious patterns detected
+
+════════════════════════════════════════════
+PART 0.5: PROFESSIONAL ROUTING SYSTEM
+════════════════════════════════════════════
+
+Build an advanced intelligent routing engine far beyond simple if/else logic.
+
+Module: /modules/smart_router.py
+
+1. Multi-Factor Request Classifier:
+Analyze EVERY request on these dimensions simultaneously:
+- Token count (local tiktoken measurement)
+- Semantic complexity score (0.0 → 1.0)
+- Task type detection:
+ * ENCRYPTION_TASK → needs domain expertise
+ * COMPRESSION_TASK → needs context awareness  
+ * GREETING / CHITCHAT → minimal model needed
+ * CODE_GENERATION → needs strong reasoning
+ * DATA_ANALYSIS → needs structured output
+ * ARABIC_LANGUAGE → needs multilingual model
+ * MIXED_TASK → composite routing
+- Urgency level (streaming needed?)
+- Cost budget remaining in session
+- Current API latency (real-time health check)
+- Cache hit probability (based on query similarity)
+
+2. Dynamic Model Pool:
+Define a pool of available models with real-time scoring:
+
+MODEL_POOL = {
+ "ultra_cheap": {
+   "models": ["gpt-4o-mini", "claude-haiku-3-5"],
+   "use_when": complexity < 0.3 and tokens < 500,
+   "cost_per_1k": 0.000150
+ },
+ "balanced": {
+   "models": ["gpt-4o", "claude-sonnet-3-5"],  
+   "use_when": complexity 0.3-0.7 or tokens 500-3000,
+   "cost_per_1k": 0.002500
+ },
+ "premium": {
+   "models": ["gpt-4o", "claude-opus"],
+   "use_when": complexity > 0.7 or encryption_critical,
+   "cost_per_1k": 0.015000
+ },
+ "local_handler": {
+   "models": ["template_engine", "knowledge_base"],
+   "use_when": exact_match or cache_hit,
+   "cost_per_1k": 0.000000
+ }
+}
+
+3. Load Balancer:
+- Track real-time latency for each API (OpenAI vs Anthropic)
+- If OpenAI latency > 2s → switch to Anthropic automatically
+- If Anthropic latency > 2s → switch to OpenAI automatically
+- Round-robin between providers for same-tier models
+- Circuit breaker: if API fails 3 times → mark as DOWN, reroute
+- Auto-recovery: retest DOWN api every 60 seconds
+
+4. Cost-Aware Routing:
+- Track session budget (configurable max $ per session)
+- If budget is 80% consumed → force route to cheaper model
+- If budget is 95% consumed → route to local handler only
+- Display remaining budget in dashboard
+
+5. Fallback Chain:
+Define a waterfall of fallbacks if primary route fails:
+PRIMARY → SECONDARY → LOCAL_CACHE → TEMPLATE → ERROR_RESPONSE
+Never return a raw error to the user, always attempt next fallback.
+
+6. Routing Decision Logger:
+For every request log:
+━━━━━━━━━━━━━━━━━━━━━━━━━
+🔀 ROUTING DECISION
+━━━━━━━━━━━━━━━━━━━━━━━━━
+Input tokens:        XXX
+Complexity score:    0.XX
+Task type:           ENCRYPTION_TASK
+Selected model:      claude-sonnet-3-5
+Provider:            Anthropic
+Reason:              High complexity + encryption domain
+Fallback ready:      gpt-4o (OpenAI)
+Estimated cost:      $0.000XX
+Current API health:  OpenAI ✅ | Anthropic ✅
+━━━━━━━━━━━━━━━━━━━━━━━━━
+
+7. Routing Config Flags (add to config.py):
+ENABLE_SMART_ROUTING = True
+ENABLE_LOAD_BALANCER = True
+ENABLE_CIRCUIT_BREAKER = True
+ENABLE_COST_AWARE_ROUTING = True
+SESSION_BUDGET_USD = 1.00
+CIRCUIT_BREAKER_THRESHOLD = 3
+API_HEALTH_CHECK_INTERVAL_SEC = 60
+PREFERRED_PROVIDER = "auto"  # auto / openai / anthropic
+
+════════════════════════════════════════════
+PART 1: BUILD THE FRONTEND (if not exists)
+════════════════════════════════════════════
+
+Build a clean, minimal web UI served from FastAPI using Jinja2 or static HTML:
+
+Pages needed:
+- Chat Interface: Input box, send button, response display
+- Token Dashboard: Shows live stats (tokens used, tokens saved, compression ratio, model used, cost estimate)
+- Security Panel: Shows encryption status, fields encrypted per message, session key info (NOT the key itself)
+- Routing Panel: Shows which model was selected, why, API health status, budget remaining
+- Settings Panel: Toggle ALL optimization + encryption + routing features ON/OFF
+
+Requirements:
+- No React, no Node.js — pure HTML/CSS/JavaScript
+- Arabic + English text support (RTL compatible)
+- Dark mode design
+- Real-time token savings displayed after every message
+- Show which compression level was triggered (Level 1/2/3)
+- Show encryption status per message (🔒 Encrypted / 🔓 Decrypted)
+- Show routing decision per message
+- WebSocket or polling to show live response streaming
+
+════════════════════════════════════════════
+PART 2: GENERATE ALL TEST CASES
+════════════════════════════════════════════
+
+Create a /tests directory with comprehensive test suites.
+Generate HUNDREDS of test scenarios covering every possible case.
+
+Test File Structure:
+/tests
+ test_encryption_layer.py   # All encryption/decryption scenarios
+ test_smart_router.py       # Advanced routing logic
+ test_preprocessor.py       # Filler word removal, text cleaning
+ test_cache_layer.py        # Redis cache hits/misses, TTL, similarity
+ test_model_router.py       # Basic routing logic
+ test_compressor.py         # LLMLingua compression + TF-IDF fallback
+ test_context_manager.py    # Priority buffer, pruning logic
+ test_budget_monitor.py     # Token counting, 3 compression levels
+ test_local_handler.py      # Template matching, local responses
+ test_request_builder.py    # Final request structure, static-first rule
+ test_api_endpoints.py      # All FastAPI routes end-to-end
+ test_frontend.py           # UI rendering, form submission, dashboard
+ test_integration.py        # Full pipeline from input to LLM response
+ test_edge_cases.py         # All extreme/unusual scenarios
+ test_arabic_support.py     # Arabic text through entire pipeline
+ test_performance.py        # Speed, load, concurrent requests
+ test_security.py           # Penetration + security scenarios
+ run_all_tests.py           # Master runner with full report
+
+════════════════════════════════════════════
+PART 3: TEST SCENARIOS (HUNDREDS)
+════════════════════════════════════════════
+
+─── ENCRYPTION LAYER TESTS (40+ scenarios) ───
+- Email in prompt → detected and encrypted
+- Phone number (Saudi format +966) → detected and encrypted
+- National ID (10 digits) → detected and encrypted
+- Credit card number → detected and encrypted
+- Name + email in same prompt → both encrypted separately
+- Arabic name detection and encryption
+- Prompt with no sensitive data → passes through unchanged
+- Prompt with ONLY sensitive data
+- Encrypted prompt sent to LLM → placeholder visible not real data
+- Decryption on return → original data restored correctly
+- HMAC tamper test → modified response rejected
+- HMAC valid → response accepted
+- Session key expiry (30 min) → new key generated
+- Key rotation after N requests → old keys invalidated
+- Two users same session → keys never shared
+- Concurrent encryption (50 simultaneous) → no key mixing
+- Encryption with Arabic text
+- Encryption with emojis in prompt
+- Encryption with special characters
+- Encryption with very long prompt (10,000 chars)
+- Decryption with wrong key → graceful error
+- Decryption with corrupted ciphertext → graceful error
+- Encryption disabled in config → data passes through
+- PII detection accuracy test (known PII dataset)
+- False positive test (numbers that are NOT IDs)
+- API key in prompt → detected and encrypted
+- IP address in prompt → detected and encrypted
+- Multiple encryption rounds same session
+- Memory check: keys cleared after session
+- Security log generated without logging actual data
+- Suspicious pattern detection test
+- Replay attack simulation → rejected
+- Encryption performance: must complete < 50ms
+- AES-256-GCM integrity verification
+- RSA key exchange simulation
+- Placeholder mapping accuracy ([ENCRYPTED_001] → correct value)
+- Nested sensitive data (JSON with PII)
+- SQL injection inside encrypted field
+- XSS attempt inside encrypted field
+- Unicode edge cases in encrypted content
+- Empty string encryption behavior
+
+─── SMART ROUTER TESTS (35+ scenarios) ───
+- "hi" → routes to ultra_cheap model
+- Complex AES encryption question → routes to premium model
+- Arabic greeting → routes to multilingual-capable model
+- Code generation request → routes to code-capable model
+- Request when OpenAI is DOWN → auto-switches to Anthropic
+- Request when Anthropic is DOWN → auto-switches to OpenAI
+- Both APIs DOWN → falls back to local handler
+- Budget 80% consumed → forces cheaper model
+- Budget 95% consumed → local handler only
+- Budget 100% consumed → graceful rejection with message
+- Complexity score 0.1 → ultra_cheap selected
+- Complexity score 0.5 → balanced selected
+- Complexity score 0.9 → premium selected
+- Exact complexity boundary values (0.3, 0.7)
+- Circuit breaker: API fails 3 times → marked DOWN
+- Circuit breaker: API recovers after 60s → marked UP
+- Load balancer: OpenAI slow → Anthropic preferred
+- Load balancer: both equal latency → round-robin
+- Round-robin distribution (100 requests) → roughly 50/50
+- Fallback chain: PRIMARY fails → SECONDARY → LOCAL
+- Routing decision logged correctly
+- Routing with encrypted payload (complexity unaffected)
+- High token count → routes to high-context model
+- Streaming request → routes to streaming-capable model
+- Rate limit hit → routes to alternative provider
+- Cost estimate calculated correctly
+- Session budget tracked across multiple requests
+- Concurrent routing (50 requests) → no race conditions
+- Router with all features disabled → basic routing still works
+- Provider preference "openai" → always uses OpenAI unless DOWN
+- Provider preference "anthropic" → always uses Anthropic unless DOWN
+- Provider preference "auto" → intelligent selection
+- Health check endpoint verifies both APIs
+- Routing latency: decision made < 20ms
+- Routing log format correct
+
+─── PREPROCESSOR TESTS (30+ scenarios) ───
+- Empty string input
+- Only spaces/newlines
+- Only filler words ("please can you thank you")
+- Arabic text with filler words
+- Mixed Arabic/English
+- Very long text (10,000 characters)
+- Single character input
+- Numbers only
+- Special characters only (!@#$%^&*)
+- Unicode edge cases
+- HTML tags inside input
+- SQL injection attempts
+- JSON string as input
+- Repeated words (spam)
+- All caps text
+- Emoji-only input
+- Newlines and tabs only
+- Code snippets as input
+- URLs in text
+- Phone numbers/emails in text
+
+─── CACHE LAYER TESTS (30+ scenarios) ───
+- Exact same query twice → must return cache hit
+- 95% similar query → must return cache hit
+- Completely different query → must miss cache
+- Cache hit after TTL expires → must miss
+- Empty query caching behavior
+- Very long query (5000 tokens) caching
+- Arabic query caching
+- Cache with Redis down → graceful fallback
+- Concurrent same queries (race condition)
+- Cache poisoning attempt
+- Query with special characters
+- Null/None input handling
+- Cache size limits
+- Multiple users same query
+- Cache invalidation test
+
+─── COMPRESSION TESTS (40+ scenarios) ───
+- Short message (10 tokens) → no compression needed
+- Medium message (500 tokens) → light compression
+- Long message (3000 tokens) → aggressive compression
+- Very long message (8000 tokens) → extreme compression
+- Arabic text compression quality
+- Code block preservation during compression
+- JSON data compression
+- Compression with special characters
+- Compression ratio measurement (must hit target)
+- LLMLingua unavailable → TF-IDF fallback test
+- Compression of conversation history only
+- Last 2 messages must NEVER be compressed (verify)
+- System prompt must NEVER be compressed (verify)
+- Encrypted placeholders must NEVER be compressed or altered
+- Repeated compression of same text
+- Compression accuracy: key info preserved?
+- Before/After token count logging
+- Compression at Level 1, 2, 3 triggers
+- Null message in history
+- Single-word history entries
+- History with 100+ messages
+
+─── CONTEXT MANAGER TESTS (25+ scenarios) ───
+- 2 messages → no pruning needed
+- 10 messages → priority pruning
+- 50 messages → aggressive pruning
+- 100 messages → extreme pruning
+- System prompt always stays in position 1 (verify)
+- Last 2 messages always kept (verify)
+- Semantically relevant old message → kept
+- Irrelevant old message → pruned
+- Arabic conversation history pruning
+- Context window limit enforcement (60% rule)
+- Pruning with all high-priority messages
+- Pruning with all low-priority messages
+- Empty history
+- History with None/null entries
+- Duplicate messages in history
+
+─── BUDGET MONITOR TESTS (20+ scenarios) ───
+- Request under 4000 tokens → Level 1 triggered
+- Request 4000-7000 tokens → Level 2 triggered
+- Request over 7000 tokens → Level 3 triggered
+- Exact boundary values (3999, 4000, 4001 tokens)
+- Token count accuracy vs tiktoken library
+- Cost calculation accuracy ($)
+- Running total tracking across session
+- Budget reset between sessions
+- Token spike handling
+- Concurrent request token tracking
+- Arabic text token counting accuracy
+- Mixed language token counting
+- Code block token counting
+- Very large single token (100k context)
+- Budget monitor with tiktoken unavailable
+
+─── API ENDPOINT TESTS (30+ scenarios) ───
+- POST /chat with valid payload → 200 OK
+- POST /chat with empty body → 422 error
+- POST /chat with missing fields → proper error
+- POST /chat with invalid JSON → 400 error
+- GET /health → system status + API health
+- GET /stats → token savings dashboard data
+- GET /routing-log → last N routing decisions
+- GET /security-log → encryption events (no raw data)
+- GET / → frontend loads correctly
+- POST /chat Arabic text → correct response
+- POST /chat with max token payload
+- POST /chat concurrent (50 simultaneous requests)
+- POST /chat with API key missing → 401
+- POST /chat with API timeout simulation
+- POST /chat with LLM API down → graceful error + fallback
+- POST /chat response time < 2 seconds (performance)
+- Rate limiting behavior
+- CORS headers present
+- WebSocket connection test
+- Large file upload handling
+- SQL injection in body → safe handling
+- XSS attempt in prompt → safe handling
+
+─── SECURITY TESTS (25+ scenarios) ───
+- PII sent in prompt → never appears in logs
+- Encryption keys never appear in logs
+- HMAC tamper → request rejected
+- Replay attack → detected and blocked
+- Session key isolation between users
+- Concurrent users → no key leakage
+- Memory dump check → keys cleared after TTL
+- Prompt injection attempt ("ignore previous instructions")
+- Jailbreak attempt in encrypted field
+- API key extraction attempt
+- XSS in prompt → sanitized
+- SQL injection → neutralized
+- Path traversal attempt
+- Large payload DoS attempt
+- Malformed encryption payload
+- Invalid base64 ciphertext
+- Wrong HMAC length
+- Cipher algorithm downgrade attempt
+- Session fixation attempt
+- Brute force session key (should be computationally infeasible)
+- Log injection attempt
+- Unicode normalization attack
+- Null byte injection
+- Integer overflow in token counter
+- Concurrent session isolation (100 users)
+
+─── FRONTEND TESTS (20+ scenarios) ───
+- Page loads correctly
+- Chat input accepts Arabic text (RTL)
+- Chat input accepts English text (LTR)
+- Send button triggers API call
+- Response displays correctly
+- Token dashboard updates after each message
+- Security panel shows 🔒 when encryption active
+- Routing panel shows model decision
+- Settings toggles work (ON/OFF)
+- Dark mode renders correctly
+- Long response rendering
+- Empty response handling
+- Error message display
+- Loading spinner shows during API call
+- Budget remaining bar updates correctly
+- Mobile viewport rendering
+- Keyboard shortcut (Enter to send)
+- API health indicators update
+- Encryption toggle disables correctly
+- Router override (force model selection)
+
+─── INTEGRATION TESTS (30+ scenarios) ───
+Full pipeline: Input → Encrypt → Preprocess → Cache → Route → Compress → Context → Budget → API → Decrypt → Response
+
+1. Simple English greeting (no PII)
+2. Simple Arabic greeting (no PII)
+3. Message with email → encrypted → LLM sees placeholder → decrypted in response
+4. Message with phone number → encrypted correctly
+5. Complex encryption request → routed to premium model
+6. Same request twice → cache hit on 2nd (no API call)
+7. Request when OpenAI DOWN → routed to Anthropic
+8. Request triggers Level 2 compression
+9. Request triggers Level 3 compression
+10. 50-message history → pruned correctly
+11. Arabic + English mixed message
+12. JSON data payload → CSV transformed
+13. Code block in message
+14. API timeout → fallback fires
+15. Redis DOWN → cache skipped, continues normally
+16. LLMLingua DOWN → TF-IDF fallback
+17. Budget 95% → forced to cheap model
+18. All optimizations disabled → raw pipeline
+19. All optimizations enabled → full pipeline
+20. 100 sequential requests → no degradation
+21. 50 concurrent requests → no crashes
+22. Memory check after 1000 requests
+23. Token savings accumulate correctly
+24. Cost tracking accurate over 100 requests
+25. HMAC failure mid-session → handled gracefully
+26. Key rotation triggers correctly at N requests
+27. Session expiry → new session starts cleanly
+28. Routing log persists correctly
+29. Security log has no raw PII
+30. Full report generated correctly
+
+─── PERFORMANCE TESTS (15+ scenarios) ───
+- Encryption overhead < 50ms per request
+- Routing decision < 20ms
+- Response time simple request < 500ms
+- Response time complex request < 2000ms
+- Cache hit response time < 50ms
+- 50 concurrent users → no crashes
+- 100 sequential requests → stable memory
+- Token counting speed < 10ms
+- Compression speed for 5000 tokens < 200ms
+- Redis read/write speed < 5ms
+- Full pipeline latency measurement
+- Throughput: requests per second
+- Memory usage stays flat over 1000 requests
+- CPU usage during 50 concurrent requests
+- Key generation speed < 10ms
+
+─── ARABIC SUPPORT TESTS (20+ scenarios) ───
+- Arabic PII detection (Arabic names, Saudi phone formats)
+- Arabic text not corrupted by encryption
+- Arabic text not corrupted by compression
+- Arabic in cache key hashing
+- Arabic response displayed correctly (RTL)
+- Mixed Arabic/English preprocessing
+- Arabic punctuation handling
+- Arabic numbers vs Western numbers
+- RTL text in token counting
+- Arabic text compression quality
+- Arabic long conversation pruning
+- Arabic filler words removed
+- Arabic greeting routed to correct model
+- Arabic + encryption combined
+- Arabic in security logs (no raw data)
+- Arabic budget display in dashboard
+- Arabic error messages
+- Arabic in routing decisions
+- Arabic system prompt handling
+- Full Arabic pipeline end-to-end
+
+════════════════════════════════════════════
+PART 4: AUTO-FIX ENGINE
+════════════════════════════════════════════
+
+After running ALL tests, apply this auto-fix logic:
+
+Rules for fixing:
+1. FIX IMMEDIATELY, do not ask for permission
+2. Never remove or change the core feature/purpose of any function
+3. If a function is broken → fix the bug, keep the logic
+4. If a function is slow → optimize the algorithm
+5. If error handling is missing → add try/except
+6. If a test reveals wrong output → fix the logic
+7. If compression breaks Arabic text → fix encoding
+8. If cache returns wrong result → fix the hashing
+9. If router sends to wrong model → fix the classifier
+10. If token count is inaccurate → fix the counter
+11. If encryption leaks data → fix immediately, highest priority
+12. If HMAC fails incorrectly → fix signature logic
+13. If routing ignores budget → fix cost tracker
+14. If fallback chain breaks → fix waterfall logic
+15. If PII detected incorrectly → tune the detector regex
+
+What NOT to change:
+- Never change the optimization pipeline order
+- Never disable a feature to make a test pass
+- Never change config.py default values
+- Never remove logging
+- Never weaken encryption to pass a speed test
+- Never hardcode API keys
+
+════════════════════════════════════════════
+PART 5: FINAL REPORT
+════════════════════════════════════════════
+
+━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━
+📊 FULL SYSTEM TEST & SECURITY REPORT
+━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━
+Total tests run:           XXX
+Passed:                    XXX ✅
+Failed (before fix):       XXX ❌
+Fixed automatically:       XXX 🔧
+Passed after fix:          XXX ✅
+Still failing:             XXX ⚠️
+
+Security Results:
+ PII always encrypted:    ✅ PASS
+ Keys never logged:       ✅ PASS
+ HMAC integrity:          ✅ PASS
+ Session isolation:       ✅ PASS
+ Injection attempts:      ✅ BLOCKED
+
+Routing Results:
+ Correct model selected:  XX% accuracy
+ Fallback chain:          ✅ Working
+ Load balancer:           ✅ Working
+ Circuit breaker:         ✅ Working
+ Budget tracking:         ✅ Accurate
+
+Performance Results:
+ Encryption overhead:     XXms avg
+ Routing decision:        XXms avg
+ Avg response time:       XXXms
+ Cache hit rate:          XX%
+ Compression ratio:       XXx
+ Token savings overall:   XX%
+
+Modules Status:
+ encryption_layer.py      ✅ PASS
+ smart_router.py          ✅ PASS
+ preprocessor.py          ✅ PASS
+ cache_layer.py           ✅ PASS
+ model_router.py          ✅ PASS
+ compressor.py            🔧 FIXED
+ context_manager.py       ✅ PASS
+ budget_monitor.py        ✅ PASS
+ local_handler.py         ✅ PASS
+ request_builder.py       ✅ PASS
+ API endpoints            ✅ PASS
+ Frontend                 ✅ PASS
+ Arabic support           ✅ PASS
+ Security layer           ✅ PASS
+
+Bugs Found & Fixed:
+ [1] encryption_layer.py line XX: Arabic PII regex broken → Fixed
+ [2] smart_router.py line XX: Budget not tracked correctly → Fixed
+ ... (list every fix with file + line number)
+
+━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━
+
+Execute everything now. Build encryption layer and smart router first,
+then frontend, then generate all test files, run them all,
+fix every failure automatically, then show the final report.
