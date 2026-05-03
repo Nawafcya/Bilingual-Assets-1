@@ -143,6 +143,8 @@ router.post("/chat/send", requireAuth, async (req: AuthRequest, res): Promise<vo
     redactedItems: result.redactedItems,
     language: language ?? "ar",
     quantumCandidates: result.quantumCandidates,
+    cacheHit: result.cacheHit,
+    optimizations: result.optimizations,
   });
 });
 

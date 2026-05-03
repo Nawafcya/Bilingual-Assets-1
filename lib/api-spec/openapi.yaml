@@ -533,6 +533,14 @@ components:
               latencyMs:
                 type: integer
             required: [model, score, latencyMs]
+        cacheHit:
+          type: boolean
+          description: True when response was served from semantic cache (100% token savings)
+        optimizations:
+          type: array
+          description: Optimization techniques applied to this request
+          items:
+            type: string
       required: [sessionId, message, model, routedTo, routingReason, originalTokens, compressedTokens, responseTokens, compressionRatio, estimatedCostSaved, speedupFactor, redactedItems, language]
 
     ChatSession:

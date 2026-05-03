@@ -2,6 +2,10 @@ import OpenAI from "openai";
 import Anthropic from "@anthropic-ai/sdk";
 import { logger } from "./logger";
 import { MODELS, type ModelInfo, isProviderAvailable, getAvailableModels, routeModel, estimateComplexity } from "./router";
+import { preprocessUserInput } from "./preprocessor";
+import { cacheGet, cacheSet } from "./cache";
+import { pruneByRelevance } from "./pruning";
+import { countTokens, countMessagesTokens } from "./tokens";
 
 function scoreModelForComplexity(m: ModelInfo, complexity: "simple" | "medium" | "complex"): number {
   const costScore = m.costPer1kTokens === 0 ? 10 : Math.max(1, 10 - m.costPer1kTokens * 2000);
@@ -43,6 +47,8 @@ export interface ChatResult {
   speedupFactor: number;
   redactedItems: string[];
   quantumCandidates?: QuantumCandidate[];
+  cacheHit?: boolean;
+  optimizations?: string[];
 }
 
 const CHUNK_SIZE = 10;
@@ -290,28 +296,71 @@ export async function sendChatWithRLM(params: {
 }): Promise<ChatResult> {
   const { messages, newMessage, model, language, enableCompression, enableRedaction } = params;
 
-  let processedMessage = newMessage;
+  const optimizations: string[] = [];
+
+  // 1. Local preprocessing: filler-word strip + JSON minify + JSON→CSV
+  const pre = preprocessUserInput(newMessage);
+  let processedMessage = pre.text;
+  if (pre.text !== newMessage) optimizations.push("filler-strip+json-minify");
+  if (pre.jsonToCsv) optimizations.push("json-to-csv");
+
+  // 2. Sensitive data redaction (server-side; client-side gate also planned)
   let redactedItems: string[] = [];
   if (enableRedaction) {
-    const r = redactSensitiveData(newMessage);
+    const r = redactSensitiveData(processedMessage);
     processedMessage = r.redacted;
     redactedItems = r.items;
   }
 
+  // 3. Semantic cache lookup (exact normalized match) — only for stateless single-turn queries
+  if (messages.length === 0) {
+    const hit = cacheGet(model, language, processedMessage);
+    if (hit) {
+      optimizations.push("cache-hit");
+      const inTok = await countTokens(processedMessage);
+      const outTok = await countTokens(hit.response);
+      return {
+        response: hit.response,
+        routedTo: hit.routedTo,
+        routingReason: `Served from semantic cache (${hit.routedTo}) — 100% tokens saved`,
+        originalTokens: inTok,
+        compressedTokens: 0,
+        responseTokens: outTok,
+        compressionRatio: 0,
+        estimatedCostSaved: estimateCost(inTok + outTok, "gpt-4o"),
+        speedupFactor: 50,
+        redactedItems,
+        cacheHit: true,
+        optimizations,
+      };
+    }
+  }
+
   const allMessages: Message[] = [...messages, { role: "user", content: processedMessage }];
 
-  let originalTokens = estimateTokens(allMessages.map(m => m.content).join(" "));
-  let compressedTokens = originalTokens;
-  let compressionRatio = 1;
+  // 4. TF-IDF context pruning — drop irrelevant older turns
   let messagesToSend = allMessages;
+  if (allMessages.length > 3) {
+    const pruned = pruneByRelevance(allMessages.slice(0, -1), processedMessage);
+    if (pruned.pruned > 0) {
+      optimizations.push(`tfidf-prune(-${pruned.pruned})`);
+      messagesToSend = [...pruned.kept, { role: "user", content: processedMessage }];
+    }
+  }
 
-  if (enableCompression && allMessages.length > CHUNK_SIZE) {
+  let originalTokens = await countMessagesTokens(allMessages);
+  let compressedTokens = await countMessagesTokens(messagesToSend);
+  let compressionRatio = originalTokens > 0 ? compressedTokens / originalTokens : 1;
+
+  // 5. Recursive summarization for long histories
+  if (enableCompression && messagesToSend.length > CHUNK_SIZE) {
     try {
-      const compressed = await compressMessages(allMessages.slice(0, -1), false);
+      const compressed = await compressMessages(messagesToSend.slice(0, -1), false);
       messagesToSend = [...compressed.compressedMessages, { role: "user", content: processedMessage }];
-      originalTokens = compressed.originalTokens + estimateTokens(processedMessage);
-      compressedTokens = compressed.compressedTokens + estimateTokens(processedMessage);
-      compressionRatio = compressed.compressionRatio;
+      const newCompressedTokens = await countMessagesTokens(messagesToSend);
+      compressedTokens = newCompressedTokens;
+      compressionRatio = originalTokens > 0 ? compressedTokens / originalTokens : 1;
+      optimizations.push("recursive-summary");
     } catch (err) {
       logger.warn({ err }, "Compression failed");
     }
@@ -394,6 +443,11 @@ export async function sendChatWithRLM(params: {
   const compressionSaved = estimateCost(tokensSaved, decision.model.id);
   const openSourceSaved = decision.model.openSource ? estimateCost(result.inputTokens + result.outputTokens, "gpt-4o") : 0;
 
+  // Cache stateless single-turn responses
+  if (messages.length === 0 && result.text) {
+    cacheSet(model, language, processedMessage, result.text, decision.model.id);
+  }
+
   return {
     response: result.text,
     routedTo: decision.model.id,
@@ -405,6 +459,8 @@ export async function sendChatWithRLM(params: {
     estimatedCostSaved: compressionSaved + openSourceSaved,
     speedupFactor: decision.speedupFactor,
     redactedItems,
+    cacheHit: false,
+    optimizations,
   };
 }
 

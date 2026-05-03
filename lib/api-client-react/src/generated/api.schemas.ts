@@ -119,6 +119,10 @@ export interface ChatResponse {
   language: string;
   /** When quantum mode is used, the parallel candidate scores */
   quantumCandidates?: ChatResponseQuantumCandidatesItem[];
+  /** True when response was served from semantic cache (100% token savings) */
+  cacheHit?: boolean;
+  /** Optimization techniques applied to this request */
+  optimizations?: string[];
 }
 
 export interface ChatSession {

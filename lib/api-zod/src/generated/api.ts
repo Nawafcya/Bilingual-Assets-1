@@ -122,6 +122,16 @@ export const SendChatResponse = zod.object({
     )
     .optional()
     .describe("When quantum mode is used, the parallel candidate scores"),
+  cacheHit: zod
+    .boolean()
+    .optional()
+    .describe(
+      "True when response was served from semantic cache (100% token savings)",
+    ),
+  optimizations: zod
+    .array(zod.string())
+    .optional()
+    .describe("Optimization techniques applied to this request"),
 });
 
 /**
