@@ -177,8 +177,25 @@ export async function sendChatWithRLM(params: {
   let responseText = "";
   let responseTokens = 0;
 
+  const hasOpenAI = !!process.env.OPENAI_API_KEY;
+  const hasAnthropic = !!process.env.ANTHROPIC_API_KEY;
+  if (!hasOpenAI && !hasAnthropic) {
+    const fallback = language === "ar"
+      ? `هذا رد تجريبي. لتفعيل الذكاء الاصطناعي بشكل كامل، يرجى إضافة مفتاح OPENAI_API_KEY أو ANTHROPIC_API_KEY في إعدادات المشروع.\n\nاستلمت رسالتك: "${processedMessage.slice(0, 200)}"`
+      : `This is a demo response. To enable full AI functionality, add OPENAI_API_KEY or ANTHROPIC_API_KEY to your project secrets.\n\nReceived: "${processedMessage.slice(0, 200)}"`;
+    return {
+      response: fallback,
+      originalTokens,
+      compressedTokens,
+      responseTokens: estimateTokens(fallback),
+      compressionRatio,
+      estimatedCostSaved: 0,
+      redactedItems,
+    };
+  }
+
   if (model.startsWith("claude")) {
-    if (!process.env.ANTHROPIC_API_KEY) {
+    if (!hasAnthropic) {
       throw new Error("ANTHROPIC_API_KEY is not configured");
     }
     const client = new Anthropic({ apiKey: process.env.ANTHROPIC_API_KEY });
@@ -194,7 +211,7 @@ export async function sendChatWithRLM(params: {
     responseTokens = response.usage.output_tokens;
     compressedTokens = response.usage.input_tokens;
   } else {
-    if (!process.env.OPENAI_API_KEY) {
+    if (!hasOpenAI) {
       throw new Error("OPENAI_API_KEY is not configured");
     }
     const client = new OpenAI({ apiKey: process.env.OPENAI_API_KEY });

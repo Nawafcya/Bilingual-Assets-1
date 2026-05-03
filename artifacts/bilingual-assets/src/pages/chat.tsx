@@ -1,0 +1,299 @@
+import { useState, useRef, useEffect } from "react";
+import { useLanguage } from "@/hooks/use-language";
+import { Button } from "@/components/ui/button";
+import { Input } from "@/components/ui/input";
+import { Card, CardContent } from "@/components/ui/card";
+import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select";
+import { Switch } from "@/components/ui/switch";
+import { Label } from "@/components/ui/label";
+import { Badge } from "@/components/ui/badge";
+import { useSendChat, SendChatBodyModel, ChatMessage, useGetChatSession, getGetChatSessionQueryKey } from "@workspace/api-client-react";
+import { Send, Loader2, Bot, User, Zap, Shield, Globe } from "lucide-react";
+import { cn } from "@/lib/utils";
+import { useLocation, useParams } from "wouter";
+import { useQueryClient } from "@tanstack/react-query";
+
+export default function Chat() {
+  const { t, language, dir } = useLanguage();
+  const [, setLocation] = useLocation();
+  const params = useParams();
+  const sessionId = params.sessionId;
+  const queryClient = useQueryClient();
+
+  const [input, setInput] = useState("");
+  const [model, setModel] = useState<SendChatBodyModel>(SendChatBodyModel["gpt-4o-mini"]);
+  const [enableCompression, setEnableCompression] = useState(true);
+  const [enableRedaction, setEnableRedaction] = useState(true);
+  
+  const [localMessages, setLocalMessages] = useState<ChatMessage[]>([]);
+  
+  const chatContainerRef = useRef<HTMLDivElement>(null);
+
+  const { data: sessionDetail, isLoading: isSessionLoading } = useGetChatSession(
+    sessionId || "", 
+    { query: { enabled: !!sessionId, queryKey: getGetChatSessionQueryKey(sessionId || "") } }
+  );
+
+  useEffect(() => {
+    if (sessionDetail?.messages) {
+      setLocalMessages(sessionDetail.messages);
+      if (sessionDetail.session?.model) {
+        setModel(sessionDetail.session.model as SendChatBodyModel);
+      }
+    }
+  }, [sessionDetail]);
+
+  const sendMutation = useSendChat();
+
+  useEffect(() => {
+    if (chatContainerRef.current) {
+      chatContainerRef.current.scrollTop = chatContainerRef.current.scrollHeight;
+    }
+  }, [localMessages, sendMutation.isPending]);
+
+  const handleSend = () => {
+    if (!input.trim() || sendMutation.isPending) return;
+
+    const userMessageContent = input;
+    setInput("");
+
+    // Optimistic UI
+    const tempId = Date.now();
+    const newUserMessage: ChatMessage = {
+      id: tempId,
+      role: "user",
+      content: userMessageContent,
+      originalTokens: 0,
+      compressedTokens: 0,
+      compressionRatio: 0,
+      redactedItems: [],
+      createdAt: new Date().toISOString()
+    };
+    
+    setLocalMessages(prev => [...prev, newUserMessage]);
+
+    sendMutation.mutate({
+      data: {
+        sessionId: sessionId || null,
+        message: userMessageContent,
+        language: language,
+        model,
+        enableCompression,
+        enableRedaction
+      }
+    }, {
+      onSuccess: (res) => {
+        // If it's a new session, update URL
+        if (!sessionId && res.sessionId) {
+          setLocation(`/chat/${res.sessionId}`);
+        } else {
+          // Invalidate to get fresh messages with correct IDs
+          if (sessionId) {
+            queryClient.invalidateQueries({ queryKey: getGetChatSessionQueryKey(sessionId) });
+          }
+        }
+        
+        // Add assistant message immediately for snappier UI
+        const newAssistantMessage: ChatMessage = {
+          id: tempId + 1,
+          role: "assistant",
+          content: res.message,
+          originalTokens: res.originalTokens,
+          compressedTokens: res.responseTokens, // Simplification
+          compressionRatio: res.compressionRatio,
+          redactedItems: res.redactedItems || [],
+          createdAt: new Date().toISOString()
+        };
+        
+        setLocalMessages(prev => [...prev, newAssistantMessage]);
+      }
+    });
+  };
+
+  const handleKeyDown = (e: React.KeyboardEvent) => {
+    if (e.key === "Enter" && !e.shiftKey) {
+      e.preventDefault();
+      handleSend();
+    }
+  };
+
+  const isRtl = dir === "rtl";
+
+  return (
+    <div className="flex flex-col h-[calc(100vh-64px)] md:h-screen">
+      {/* Header/Controls */}
+      <div className="bg-card border-b p-4 flex flex-col sm:flex-row gap-4 justify-between items-start sm:items-center z-10 shadow-sm">
+        <div className="flex items-center gap-2">
+          {sessionId && (
+            <Button variant="outline" size="sm" onClick={() => setLocation("/chat")} className="mr-2">
+              {t("newChat")}
+            </Button>
+          )}
+          <Select value={model} onValueChange={(v: any) => setModel(v)} disabled={!!sessionId}>
+            <SelectTrigger className="w-[180px] bg-background">
+              <SelectValue placeholder={t("model")} />
+            </SelectTrigger>
+            <SelectContent>
+              <SelectItem value="gpt-4o-mini">GPT-4o Mini</SelectItem>
+              <SelectItem value="gpt-4o">GPT-4o</SelectItem>
+              <SelectItem value="claude-sonnet">Claude 3.5 Sonnet</SelectItem>
+              <SelectItem value="claude-haiku">Claude 3.5 Haiku</SelectItem>
+            </SelectContent>
+          </Select>
+        </div>
+        
+        <div className="flex items-center gap-6 bg-muted/50 p-2 px-4 rounded-lg">
+          <div className="flex items-center space-x-2 rtl:space-x-reverse">
+            <Switch 
+              id="compression" 
+              checked={enableCompression} 
+              onCheckedChange={setEnableCompression} 
+            />
+            <Label htmlFor="compression" className="flex items-center gap-1.5 cursor-pointer">
+              <Zap className="h-3.5 w-3.5 text-chart-2" />
+              <span className="text-sm">{t("compression")}</span>
+            </Label>
+          </div>
+          <div className="flex items-center space-x-2 rtl:space-x-reverse">
+            <Switch 
+              id="redaction" 
+              checked={enableRedaction} 
+              onCheckedChange={setEnableRedaction} 
+            />
+            <Label htmlFor="redaction" className="flex items-center gap-1.5 cursor-pointer">
+              <Shield className="h-3.5 w-3.5 text-destructive" />
+              <span className="text-sm">{t("redaction")}</span>
+            </Label>
+          </div>
+        </div>
+      </div>
+
+      {/* Messages */}
+      <div 
+        ref={chatContainerRef}
+        className="flex-1 overflow-y-auto p-4 sm:p-6 space-y-6 bg-muted/20"
+      >
+        {isSessionLoading && !!sessionId ? (
+          <div className="flex justify-center items-center h-full">
+            <Loader2 className="h-8 w-8 animate-spin text-muted-foreground" />
+          </div>
+        ) : localMessages.length === 0 ? (
+          <div className="flex flex-col items-center justify-center h-full text-center max-w-md mx-auto space-y-4">
+            <div className="w-16 h-16 bg-primary/10 rounded-full flex items-center justify-center mb-4">
+              <Bot className="h-8 w-8 text-primary" />
+            </div>
+            <h2 className="text-2xl font-bold">Bilingual AI Assistant</h2>
+            <p className="text-muted-foreground">
+              Send a message in Arabic or English. The RLM compression engine will automatically optimize your query before sending to the model, saving tokens and costs while preserving intent.
+            </p>
+            <div className="flex gap-4 mt-8 w-full">
+              <Button variant="outline" className="flex-1 whitespace-normal h-auto py-3" onClick={() => setInput("What are the primary regulations for foreign investment in the UAE?")}>
+                "What are the primary regulations for foreign investment in the UAE?"
+              </Button>
+              <Button variant="outline" className="flex-1 whitespace-normal h-auto py-3 font-arabic" onClick={() => setInput("ما هي اللوائح الأساسية للاستثمار الأجنبي في الإمارات؟")}>
+                "ما هي اللوائح الأساسية للاستثمار الأجنبي في الإمارات؟"
+              </Button>
+            </div>
+          </div>
+        ) : (
+          localMessages.map((msg, index) => (
+            <div 
+              key={msg.id || index} 
+              className={cn(
+                "flex w-full gap-4 max-w-4xl mx-auto",
+                msg.role === "user" ? (isRtl ? "flex-row-reverse" : "flex-row") : ""
+              )}
+            >
+              <div className={cn(
+                "w-8 h-8 rounded-full flex items-center justify-center shrink-0 mt-1 shadow-sm",
+                msg.role === "user" ? "bg-primary text-primary-foreground" : "bg-card border text-foreground"
+              )}>
+                {msg.role === "user" ? <User className="h-4 w-4" /> : <Bot className="h-4 w-4 text-primary" />}
+              </div>
+              
+              <div className={cn(
+                "flex flex-col gap-2 max-w-[85%]",
+                msg.role === "user" ? (isRtl ? "items-start" : "items-end") : "items-start"
+              )}>
+                <div className={cn(
+                  "p-4 rounded-2xl shadow-sm",
+                  msg.role === "user" 
+                    ? "bg-primary text-primary-foreground rounded-tr-sm rtl:rounded-tr-2xl rtl:rounded-tl-sm" 
+                    : "bg-card border rounded-tl-sm rtl:rounded-tl-2xl rtl:rounded-tr-sm"
+                )}>
+                  <div className="whitespace-pre-wrap leading-relaxed text-sm">
+                    {msg.content}
+                  </div>
+                </div>
+                
+                {/* Meta info for assistant messages */}
+                {msg.role === "assistant" && msg.compressionRatio > 0 && (
+                  <div className="flex flex-wrap gap-2 mt-1 animate-in slide-in-from-bottom-2 fade-in duration-300">
+                    <Badge variant="secondary" className="bg-chart-2/10 text-chart-2 hover:bg-chart-2/20 border-chart-2/20 font-mono text-[10px]">
+                      <Zap className="h-3 w-3 mr-1" />
+                      {t("savedTokens", { percent: (msg.compressionRatio * 100).toFixed(0) })}
+                      <span className="ml-1 opacity-70">({msg.compressedTokens}/{msg.originalTokens})</span>
+                    </Badge>
+                    
+                    {msg.redactedItems && msg.redactedItems.length > 0 && (
+                      <Badge variant="outline" className="border-destructive/30 text-destructive bg-destructive/5 font-mono text-[10px]">
+                        <Shield className="h-3 w-3 mr-1" />
+                        {t("redactedItems", { items: msg.redactedItems.join(", ") })}
+                      </Badge>
+                    )}
+                  </div>
+                )}
+              </div>
+            </div>
+          ))
+        )}
+        
+        {sendMutation.isPending && (
+          <div className={cn("flex w-full gap-4 max-w-4xl mx-auto")}>
+            <div className="w-8 h-8 rounded-full bg-card border text-foreground flex items-center justify-center shrink-0 mt-1 shadow-sm">
+              <Bot className="h-4 w-4 text-primary" />
+            </div>
+            <div className="p-4 rounded-2xl bg-card border rounded-tl-sm shadow-sm flex items-center gap-2">
+              <div className="w-2 h-2 rounded-full bg-primary/50 animate-bounce" />
+              <div className="w-2 h-2 rounded-full bg-primary/50 animate-bounce" style={{ animationDelay: "0.2s" }} />
+              <div className="w-2 h-2 rounded-full bg-primary/50 animate-bounce" style={{ animationDelay: "0.4s" }} />
+            </div>
+          </div>
+        )}
+      </div>
+
+      {/* Input Area */}
+      <div className="p-4 bg-background border-t shadow-[0_-4px_10px_-10px_rgba(0,0,0,0.1)]">
+        <div className="max-w-4xl mx-auto relative flex items-center">
+          <Input
+            value={input}
+            onChange={(e) => setInput(e.target.value)}
+            onKeyDown={handleKeyDown}
+            placeholder={t("typeMessage")}
+            className="pr-12 h-14 bg-card shadow-sm rounded-xl text-base"
+            disabled={sendMutation.isPending}
+            data-testid="input-chat"
+            dir="auto"
+          />
+          <Button 
+            size="icon" 
+            onClick={handleSend} 
+            disabled={!input.trim() || sendMutation.isPending}
+            className={cn(
+              "absolute h-10 w-10 rounded-lg",
+              isRtl ? "left-2" : "right-2"
+            )}
+            data-testid="button-send-chat"
+          >
+            {sendMutation.isPending ? <Loader2 className="h-4 w-4 animate-spin" /> : <Send className={cn("h-4 w-4", isRtl && "rotate-180")} />}
+          </Button>
+        </div>
+        <div className="max-w-4xl mx-auto mt-2 text-center">
+          <p className="text-[10px] text-muted-foreground flex items-center justify-center gap-1">
+            <Shield className="h-3 w-3" /> Secure bilingual environment. Confidential data is redacted locally.
+          </p>
+        </div>
+      </div>
+    </div>
+  );
+}

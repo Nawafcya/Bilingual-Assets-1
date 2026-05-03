@@ -7,6 +7,10 @@ import { LanguageProvider, useLanguage } from "@/hooks/use-language";
 import NotFound from "@/pages/not-found";
 import Login from "@/pages/login";
 import Register from "@/pages/register";
+import Dashboard from "@/pages/dashboard";
+import Chat from "@/pages/chat";
+import Assets from "@/pages/assets";
+import AssetForm from "@/pages/asset-form";
 import { Moon, Sun, Languages, LayoutDashboard, MessageSquare, Library, LogOut, Menu } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { useTheme } from "next-themes";
@@ -248,9 +252,12 @@ export default function App() {
                 <Switch>
                   <Route path="/login" component={Login} />
                   <Route path="/register" component={Register} />
-                  <Route path="/" component={() => <div className="p-8">Dashboard (WIP)</div>} />
-                  <Route path="/chat" component={() => <div className="p-8">Chat (WIP)</div>} />
-                  <Route path="/assets" component={() => <div className="p-8">Assets (WIP)</div>} />
+                  <Route path="/" component={Dashboard} />
+                  <Route path="/chat" component={Chat} />
+                  <Route path="/chat/:sessionId" component={Chat} />
+                  <Route path="/assets" component={Assets} />
+                  <Route path="/assets/new" component={AssetForm} />
+                  <Route path="/assets/:id" component={AssetForm} />
                   <Route component={NotFound} />
                 </Switch>
               </AppLayout>

@@ -1,27 +1,34 @@
-# Workspace
+# Bilingual Assets Platform
 
-## Overview
+Full-stack Arabic/English (RTL/LTR) AI platform with RLM (Recursive Language Model) compression engine that reduces AI token costs by chunking and summarizing conversation history.
 
-pnpm workspace monorepo using TypeScript. Each package manages its own dependencies.
+## Architecture
 
-## Stack
+- **Monorepo**: pnpm workspaces with TypeScript project references
+- **Frontend**: `artifacts/bilingual-assets` — React + Vite + wouter + shadcn/ui + Tailwind + Recharts
+- **Backend**: `artifacts/api-server` — Express 5 + Drizzle ORM + Postgres
+- **API contract**: `lib/api-spec/openapi.yaml` drives orval codegen
+- **Generated clients**: `lib/api-client-react` (React Query hooks), `lib/api-zod` (validators)
+- **Database**: `lib/db` with Drizzle schemas for users, chat, assets, usage
 
-- **Monorepo tool**: pnpm workspaces
-- **Node.js version**: 24
-- **Package manager**: pnpm
-- **TypeScript version**: 5.9
-- **API framework**: Express 5
-- **Database**: PostgreSQL + Drizzle ORM
-- **Validation**: Zod (`zod/v4`), `drizzle-zod`
-- **API codegen**: Orval (from OpenAPI spec)
-- **Build**: esbuild (CJS bundle)
+## Key features
 
-## Key Commands
+- JWT auth (bcrypt, 30-day tokens) with org registration
+- RLM compression: chunks of 10 messages, summarizes older via gpt-4o-mini, keeps last 10 verbatim
+- Sensitive data redaction: regex for emails, Saudi phones, IDs, IBANs, card numbers
+- Multi-model routing: OpenAI (gpt-4o, gpt-4o-mini) + Anthropic (claude-haiku-4-5, claude-sonnet-4-5)
+- Asset library CRUD with bilingual metadata
+- Usage dashboard with daily token/cost aggregation
+- Full RTL/LTR via LanguageContext, Cairo (Arabic) / Outfit (English) fonts
+- Dark mode + language toggle in navbar
 
-- `pnpm run typecheck` — full typecheck across all packages
-- `pnpm run build` — typecheck + build all packages
-- `pnpm --filter @workspace/api-spec run codegen` — regenerate API hooks and Zod schemas from OpenAPI spec
-- `pnpm --filter @workspace/db run push` — push DB schema changes (dev only)
-- `pnpm --filter @workspace/api-server run dev` — run API server locally
+## Required env
 
-See the `pnpm-workspace` skill for workspace structure, TypeScript setup, and package details.
+- `DATABASE_URL` — provisioned Postgres
+- `JWT_SECRET` — required, server fails loudly without it
+- `OPENAI_API_KEY` — optional; falls back to demo response if missing
+- `ANTHROPIC_API_KEY` — optional; falls back to demo response if missing
+
+## Running
+
+Workflows are configured per artifact. The frontend reads JWT from `localStorage` key `ba_token`.

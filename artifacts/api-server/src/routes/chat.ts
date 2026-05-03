@@ -1,5 +1,5 @@
 import { Router, type IRouter } from "express";
-import { eq, and, desc } from "drizzle-orm";
+import { eq, and, desc, sql } from "drizzle-orm";
 import { db, chatSessionsTable, chatMessagesTable, usageLogsTable } from "@workspace/db";
 import { SendChatBody, GetChatSessionParams } from "@workspace/api-zod";
 import { requireAuth, type AuthRequest } from "../lib/auth";
@@ -79,8 +79,8 @@ router.post("/chat/send", requireAuth, async (req: AuthRequest, res): Promise<vo
   await db.update(chatSessionsTable)
     .set({
       lastMessageAt: new Date(),
-      messageCount: (existingMessages.length + 2),
-      totalTokensSaved: tokensSaved,
+      messageCount: sql`${chatSessionsTable.messageCount} + 2`,
+      totalTokensSaved: sql`${chatSessionsTable.totalTokensSaved} + ${Math.max(0, tokensSaved)}`,
       model: model ?? "gpt-4o-mini",
     })
     .where(eq(chatSessionsTable.id, sessionIdToUse));

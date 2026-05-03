@@ -8,28 +8,25 @@ const router: IRouter = Router();
 
 router.get("/assets", requireAuth, async (req: AuthRequest, res): Promise<void> => {
   const parsed = ListAssetsQueryParams.safeParse(req.query);
+  if (!parsed.success) {
+    res.status(400).json({ error: "validation_error", message: parsed.error.message });
+    return;
+  }
   const userId = req.user!.userId;
-  const { search, type, lang } = parsed.success ? parsed.data : {};
+  const { search, type, lang } = parsed.data;
 
-  let query = db.select().from(assetsTable).where(eq(assetsTable.userId, userId)).$dynamic();
-
-  if (type) {
-    query = query.where(and(eq(assetsTable.userId, userId), eq(assetsTable.fileType, type as any)));
-  }
-  if (lang) {
-    query = query.where(and(eq(assetsTable.userId, userId), eq(assetsTable.language, lang as any)));
-  }
+  const conditions = [eq(assetsTable.userId, userId)];
+  if (type) conditions.push(eq(assetsTable.fileType, type as any));
+  if (lang) conditions.push(eq(assetsTable.language, lang as any));
   if (search) {
-    query = query.where(and(
-      eq(assetsTable.userId, userId),
-      or(
-        ilike(assetsTable.titleAr, `%${search}%`),
-        ilike(assetsTable.titleEn, `%${search}%`),
-      )
-    ));
+    const searchOr = or(
+      ilike(assetsTable.titleAr, `%${search}%`),
+      ilike(assetsTable.titleEn, `%${search}%`),
+    );
+    if (searchOr) conditions.push(searchOr);
   }
 
-  const assets = await db.select().from(assetsTable).where(eq(assetsTable.userId, userId));
+  const assets = await db.select().from(assetsTable).where(and(...conditions));
 
   res.json(assets.map(a => ({
     id: a.id,
