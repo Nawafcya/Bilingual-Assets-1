@@ -1,0 +1,35 @@
+Act as a Senior Cloud Architect & AI Engineer. Build a Python-based production-ready middleware for OpenAI API that implements "Extreme Token Optimization" for an encryption-focused project.
+
+The system should include the following advanced modules:
+
+1. Local Token Counter (Tiktoken Integration):
+- Implement a utility using the `tiktoken` library to count tokens locally.
+- The system should check the token count BEFORE sending the request.
+
+2. Context Pruning & Priority Buffer:
+- Instead of simple truncation, create a "Priority Context" manager.
+- It should keep the System Prompt (Rules) and the last 2 messages at 100% priority.
+- For older messages, implement a "Similarity-based Pruning": only keep messages that have high semantic relevance to the current user query (use a basic TF-IDF or vector similarity if possible).
+
+3. The "CSV-over-JSON" Data Transformer:
+- Create a function that converts heavy JSON datasets into a compact CSV string format before injecting them into the prompt.
+- Add a tiny System Instruction: "Data is provided in CSV format; treat the first row as headers to save tokens."
+
+4. Prompt Caching Structure (The "Static-First" Rule):
+- Ensure the API request builder strictly maintains a "Static-to-Dynamic" order. 
+- The large encryption system prompt must be first, followed by static few-shot examples, then the dynamic user context. This is to force OpenAI's Prompt Caching to trigger.
+
+5. Semantic Response Caching (Redis/In-Memory):
+- Implement a caching layer that stores the hash of the "Cleaned User Query".
+- If the same query (or 95% similar) is asked within a TTL, return the cached result immediately.
+
+6. Lightweight Guardrails (Local Pre-filtering):
+- Add a local pre-processor that strips redundant "Politeness" and "Filler words" from the user input using Regex or a simple keyword list to shrink the input size before it hits the LLM.
+
+Technical Requirements:
+- Use FastAPI for the API structure.
+- Use `pydantic` for strict data validation.
+- Provide a `config.py` file to toggle these features (e.g., ENABLE_PRUNING=True).
+- Include detailed logging that shows "Tokens Saved" for every request compared to a raw request.
+
+Please generate the complete folder structure and the Python code for each module.

@@ -1,0 +1,26 @@
+Act as a Senior AI Backend Engineer. I am building a chat-based encryption project using the OpenAI API. I need to heavily optimize token usage to reduce latency and costs. 
+
+Please build a modular API wrapper/middleware using [Python with FastAPI OR Node.js with Express - Choose one]. 
+
+The system should be modular, clean, and scalable. Implement the following components as separate functions/modules that process the user's input before it hits the OpenAI API:
+
+1. Data Minification Module (Preprocessor):
+- A function that takes the user's payload. If it's JSON, minify it completely (remove spaces, newlines).
+- A basic text sanitizer that removes common conversational filler words (e.g., "please", "thank you", "can you") to save tokens.
+
+2. Semantic Caching Layer:
+- Integrate a Redis cache.
+- Before sending a query to OpenAI, hash or embed the user's request. If an identical or highly similar query exists in Redis, return the cached response to save 100% of tokens.
+
+3. Model Router (Dynamic Routing):
+- A simple classifier function. If the query length is very short or matches simple greetings, route the request to a cheaper model (`gpt-4o-mini`) or handle it locally. Complex encryption requests go to the main model.
+
+4. Chat Compression Module:
+- A function that manages conversation history. Keep the last 2 messages as plain text. For any older messages, simulate sending them to a cheaper model to generate a "Memory Summary" and append this summary to the new request instead of the full history.
+
+5. Prompt Caching Optimizer (Request Builder):
+- A function that constructs the final API request array.
+- It MUST place the heavy, static System Prompt (encryption rules) at the absolute beginning of the messages array, followed by the dynamic user messages, to take advantage of OpenAI's Prompt Caching feature.
+- Enforce strict `max_tokens` limits based on the query type.
+
+Please provide the project structure, the code for these modules, and a main server file to tie them together. Add clear comments explaining how the token optimization works in each step.
