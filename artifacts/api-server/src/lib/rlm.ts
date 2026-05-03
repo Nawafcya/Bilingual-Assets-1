@@ -3,7 +3,7 @@ import Anthropic from "@anthropic-ai/sdk";
 import { logger } from "./logger";
 import { MODELS, type ModelInfo, isProviderAvailable, getAvailableModels, routeModel, estimateComplexity } from "./router";
 import { preprocessUserInput } from "./preprocessor";
-import { cacheGet, cacheSet } from "./cache";
+import { cacheGetSimilar, cacheSet } from "./cache";
 import { pruneByRelevance } from "./pruning";
 import { countTokens, countMessagesTokens } from "./tokens";
 import { pruneByInformationDensity } from "./density";
@@ -373,11 +373,13 @@ export async function sendChatWithRLM(params: {
     }
   }
 
-  // 3. Semantic cache lookup (exact normalized match) — only for stateless single-turn queries
+  // 3. Semantic cache lookup — exact match first, then vector similarity (cosine ≥ threshold).
+  // Only for stateless single-turn queries.
   if (messages.length === 0) {
-    const hit = cacheGet(model, language, processedMessage);
+    const hit = cacheGetSimilar(model, language, processedMessage);
     if (hit) {
-      optimizations.push("cache-hit");
+      const isExact = hit.similarity >= 0.999;
+      optimizations.push(isExact ? "cache-hit" : `vector-cache-hit(${hit.similarity.toFixed(3)})`);
       const inTok = await countTokens(processedMessage);
       const outTok = await countTokens(hit.response);
       return {

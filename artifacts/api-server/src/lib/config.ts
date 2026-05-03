@@ -9,6 +9,8 @@ export const config = {
   enableJsonMinify: flag("ENABLE_JSON_MINIFY", true),
   enableJsonToCsv: flag("ENABLE_JSON_TO_CSV", true),
   enableSemanticCache: flag("ENABLE_SEMANTIC_CACHE", true),
+  enableVectorCache: flag("ENABLE_VECTOR_CACHE", true),
+  vectorCacheSimilarity: Number(process.env.VECTOR_CACHE_SIMILARITY ?? 0.95),
   enableTfidfPruning: flag("ENABLE_TFIDF_PRUNING", true),
   enableTiktoken: flag("ENABLE_TIKTOKEN", true),
   enableLongInputTruncation: flag("ENABLE_LONG_INPUT_TRUNCATION", true),
