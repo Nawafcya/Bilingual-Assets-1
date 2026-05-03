@@ -10,6 +10,8 @@ import { pruneByInformationDensity } from "./density";
 import { buildGistedSystemPrompt } from "./gisting";
 import { tryTemplate } from "./templates";
 import { BudgetMonitor, applyCompressionLevel, type CompressionLevel } from "./budget";
+import { withCircuitBreaker, isProviderHealthy, CircuitOpenError } from "./circuit-breaker";
+import { config } from "./config";
 
 // Process-wide budget monitor (persists across requests within a process)
 const globalBudget = new BudgetMonitor(Number(process.env.TOKEN_BUDGET ?? 1_000_000));
@@ -282,12 +284,77 @@ async function callVLLM(system: string, messages: Message[]): Promise<{ text: st
 }
 
 async function dispatchToProvider(provider: ModelInfo["provider"], modelId: string, system: string, messages: Message[]) {
-  switch (provider) {
-    case "openai": return callOpenAI(modelId, system, messages);
-    case "anthropic": return callAnthropic(modelId, system, messages);
-    case "ollama": return callOllama(system, messages);
-    case "vllm": return callVLLM(system, messages);
+  return withCircuitBreaker(provider, () => {
+    switch (provider) {
+      case "openai": return callOpenAI(modelId, system, messages);
+      case "anthropic": return callAnthropic(modelId, system, messages);
+      case "ollama": return callOllama(system, messages);
+      case "vllm": return callVLLM(system, messages);
+    }
+  });
+}
+
+/**
+ * Dispatches to the chosen model, falling back to next-best healthy candidates
+ * if the chosen provider is short-circuited or its call fails. Used by the
+ * normal (non-quantum) routing path. Records each fallback into `optimizations`.
+ *
+ * Returns the actually-used candidate alongside the result so the caller can
+ * report routedTo / cost based on the survivor, not the original choice.
+ */
+async function dispatchWithFailover(
+  primary: ModelInfo,
+  candidates: ModelInfo[],
+  system: string,
+  messages: Message[],
+  optimizations: string[],
+): Promise<{ result: { text: string; inputTokens: number; outputTokens: number }; usedModel: ModelInfo; failedModels: string[] }> {
+  // Build attempt order: primary first, then any healthy alternates from the
+  // same available-models pool, ranked by their score for this complexity.
+  const ordered: ModelInfo[] = [primary];
+  for (const c of candidates) {
+    if (c.id !== primary.id && !ordered.find(x => x.id === c.id)) ordered.push(c);
   }
+
+  const failedModels: string[] = [];
+  let lastError: unknown = null;
+
+  for (let i = 0; i < ordered.length; i++) {
+    const m = ordered[i]!;
+    const isFallback = i > 0;
+
+    // Pre-flight: if breaker is open AND failover is disabled, surface a clear error
+    if (!isProviderHealthy(m.provider)) {
+      if (!config.enableProviderFailover) {
+        throw new CircuitOpenError(m.provider, Date.now());
+      }
+      // Skip silently — try next candidate
+      optimizations.push(`cb-skip(${m.provider})`);
+      failedModels.push(m.id);
+      continue;
+    }
+
+    try {
+      const result = await dispatchToProvider(m.provider, m.id, system, messages);
+      if (isFallback) {
+        optimizations.push(`failover(${m.id})`);
+        logger.info({ from: primary.id, to: m.id, failedModels }, "circuit-breaker: failover succeeded");
+      }
+      return { result, usedModel: m, failedModels };
+    } catch (err) {
+      lastError = err;
+      failedModels.push(m.id);
+      if (err instanceof CircuitOpenError) {
+        optimizations.push(`cb-open(${m.provider})`);
+      } else {
+        optimizations.push(`provider-error(${m.id})`);
+      }
+      logger.warn({ provider: m.provider, model: m.id, err: err instanceof Error ? err.message : String(err) }, "provider call failed; trying next");
+      if (!config.enableProviderFailover) throw err;
+    }
+  }
+
+  throw lastError ?? new Error("All providers failed and no fallback available");
 }
 
 function scoreResponse(text: string): number {
@@ -514,23 +581,38 @@ export async function sendChatWithRLM(params: {
   }
 
   const decision = routeModel(processedMessage, model);
-  const result = await dispatchToProvider(decision.model.provider, decision.model.id, systemPrompt, messagesToSend);
+
+  // Build a failover-ordered candidate list: same available models, ranked by
+  // score for this prompt's complexity. Circuit breaker + failover loop will
+  // skip OPEN providers and try the next healthy one.
+  const complexity = estimateComplexity(processedMessage);
+  const fallbackPool = [...available].sort(
+    (a, b) => scoreModelForComplexity(b, complexity) - scoreModelForComplexity(a, complexity),
+  );
+
+  const dispatch = await dispatchWithFailover(decision.model, fallbackPool, systemPrompt, messagesToSend, optimizations);
+  const result = dispatch.result;
+  const usedModel = dispatch.usedModel;
   const tokensSaved = Math.max(0, originalTokens - result.inputTokens);
-  const compressionSaved = estimateCost(tokensSaved, decision.model.id);
-  const openSourceSaved = decision.model.openSource ? estimateCost(result.inputTokens + result.outputTokens, "gpt-4o") : 0;
+  const compressionSaved = estimateCost(tokensSaved, usedModel.id);
+  const openSourceSaved = usedModel.openSource ? estimateCost(result.inputTokens + result.outputTokens, "gpt-4o") : 0;
 
   // Cache stateless single-turn responses
   if (messages.length === 0 && result.text) {
-    cacheSet(model, language, processedMessage, result.text, decision.model.id);
+    cacheSet(model, language, processedMessage, result.text, usedModel.id);
   }
 
   // Track real consumption against the global budget
   globalBudget.record(result.inputTokens + result.outputTokens);
 
+  const finalReason = usedModel.id === decision.model.id
+    ? decision.reason
+    : `${decision.reason} → failed over to ${usedModel.displayName} (skipped: ${dispatch.failedModels.join(", ")})`;
+
   return {
     response: result.text,
-    routedTo: decision.model.id,
-    routingReason: decision.reason,
+    routedTo: usedModel.id,
+    routingReason: finalReason,
     originalTokens,
     compressedTokens: result.inputTokens,
     responseTokens: result.outputTokens,
@@ -545,6 +627,8 @@ export async function sendChatWithRLM(params: {
     budgetUtilizationPct: globalBudget.snapshot().utilizationPct,
   };
 }
+
+export { getAllBreakerSnapshots } from "./circuit-breaker";
 
 export function listModelCapabilities() {
   return MODELS.map(m => ({

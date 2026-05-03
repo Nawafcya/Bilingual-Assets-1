@@ -19,4 +19,7 @@ export const config = {
   pruningKeepMostRecent: Number(process.env.PRUNING_KEEP_RECENT ?? 2),
   pruningMaxOlderKept: Number(process.env.PRUNING_MAX_OLDER ?? 4),
   pruningMinSimilarity: Number(process.env.PRUNING_MIN_SIM ?? 0.05),
+  circuitBreakerFailureThreshold: Number(process.env.CB_FAILURE_THRESHOLD ?? 3),
+  circuitBreakerCooldownMs: Number(process.env.CB_COOLDOWN_MS ?? 30_000),
+  enableProviderFailover: flag("ENABLE_PROVIDER_FAILOVER", true),
 };
