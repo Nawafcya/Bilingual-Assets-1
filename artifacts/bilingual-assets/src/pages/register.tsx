@@ -119,7 +119,7 @@ export default function Register() {
               <div className="space-y-2">
                 <Label htmlFor="language">Primary Language</Label>
                 <Select 
-                  onValueChange={(val: any) => form.setValue("language", val)} 
+                  onValueChange={(val: string) => form.setValue("language", val as "ar" | "en")} 
                   defaultValue={form.getValues("language")}
                 >
                   <SelectTrigger className="bg-background">

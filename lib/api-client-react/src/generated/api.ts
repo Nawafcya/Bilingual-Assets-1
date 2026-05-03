@@ -22,12 +22,15 @@ import type {
   ChatResponse,
   ChatSession,
   ChatSessionDetail,
+  CompressBody,
+  CompressResponse,
   CreateAssetBody,
   ErrorResponse,
   GetUsageStatsParams,
   HealthStatus,
   ListAssetsParams,
   LoginBody,
+  ModelCapability,
   RegisterBody,
   SendChatBody,
   UpdateAssetBody,
@@ -440,6 +443,167 @@ export const useSendChat = <
 > => {
   return useMutation(getSendChatMutationOptions(options));
 };
+
+/**
+ * @summary Compress an arbitrary conversation using RLM (without sending to AI)
+ */
+export const getCompressChatUrl = () => {
+  return `/api/chat/compress`;
+};
+
+export const compressChat = async (
+  compressBody: CompressBody,
+  options?: RequestInit,
+): Promise<CompressResponse> => {
+  return customFetch<CompressResponse>(getCompressChatUrl(), {
+    ...options,
+    method: "POST",
+    headers: { "Content-Type": "application/json", ...options?.headers },
+    body: JSON.stringify(compressBody),
+  });
+};
+
+export const getCompressChatMutationOptions = <
+  TError = ErrorType<ErrorResponse>,
+  TContext = unknown,
+>(options?: {
+  mutation?: UseMutationOptions<
+    Awaited<ReturnType<typeof compressChat>>,
+    TError,
+    { data: BodyType<CompressBody> },
+    TContext
+  >;
+  request?: SecondParameter<typeof customFetch>;
+}): UseMutationOptions<
+  Awaited<ReturnType<typeof compressChat>>,
+  TError,
+  { data: BodyType<CompressBody> },
+  TContext
+> => {
+  const mutationKey = ["compressChat"];
+  const { mutation: mutationOptions, request: requestOptions } = options
+    ? options.mutation &&
+      "mutationKey" in options.mutation &&
+      options.mutation.mutationKey
+      ? options
+      : { ...options, mutation: { ...options.mutation, mutationKey } }
+    : { mutation: { mutationKey }, request: undefined };
+
+  const mutationFn: MutationFunction<
+    Awaited<ReturnType<typeof compressChat>>,
+    { data: BodyType<CompressBody> }
+  > = (props) => {
+    const { data } = props ?? {};
+
+    return compressChat(data, requestOptions);
+  };
+
+  return { mutationFn, ...mutationOptions };
+};
+
+export type CompressChatMutationResult = NonNullable<
+  Awaited<ReturnType<typeof compressChat>>
+>;
+export type CompressChatMutationBody = BodyType<CompressBody>;
+export type CompressChatMutationError = ErrorType<ErrorResponse>;
+
+/**
+ * @summary Compress an arbitrary conversation using RLM (without sending to AI)
+ */
+export const useCompressChat = <
+  TError = ErrorType<ErrorResponse>,
+  TContext = unknown,
+>(options?: {
+  mutation?: UseMutationOptions<
+    Awaited<ReturnType<typeof compressChat>>,
+    TError,
+    { data: BodyType<CompressBody> },
+    TContext
+  >;
+  request?: SecondParameter<typeof customFetch>;
+}): UseMutationResult<
+  Awaited<ReturnType<typeof compressChat>>,
+  TError,
+  { data: BodyType<CompressBody> },
+  TContext
+> => {
+  return useMutation(getCompressChatMutationOptions(options));
+};
+
+/**
+ * @summary List all available models with their cost, speed, and quality scores
+ */
+export const getListRoutingModelsUrl = () => {
+  return `/api/routing/models`;
+};
+
+export const listRoutingModels = async (
+  options?: RequestInit,
+): Promise<ModelCapability[]> => {
+  return customFetch<ModelCapability[]>(getListRoutingModelsUrl(), {
+    ...options,
+    method: "GET",
+  });
+};
+
+export const getListRoutingModelsQueryKey = () => {
+  return [`/api/routing/models`] as const;
+};
+
+export const getListRoutingModelsQueryOptions = <
+  TData = Awaited<ReturnType<typeof listRoutingModels>>,
+  TError = ErrorType<unknown>,
+>(options?: {
+  query?: UseQueryOptions<
+    Awaited<ReturnType<typeof listRoutingModels>>,
+    TError,
+    TData
+  >;
+  request?: SecondParameter<typeof customFetch>;
+}) => {
+  const { query: queryOptions, request: requestOptions } = options ?? {};
+
+  const queryKey = queryOptions?.queryKey ?? getListRoutingModelsQueryKey();
+
+  const queryFn: QueryFunction<
+    Awaited<ReturnType<typeof listRoutingModels>>
+  > = ({ signal }) => listRoutingModels({ signal, ...requestOptions });
+
+  return { queryKey, queryFn, ...queryOptions } as UseQueryOptions<
+    Awaited<ReturnType<typeof listRoutingModels>>,
+    TError,
+    TData
+  > & { queryKey: QueryKey };
+};
+
+export type ListRoutingModelsQueryResult = NonNullable<
+  Awaited<ReturnType<typeof listRoutingModels>>
+>;
+export type ListRoutingModelsQueryError = ErrorType<unknown>;
+
+/**
+ * @summary List all available models with their cost, speed, and quality scores
+ */
+
+export function useListRoutingModels<
+  TData = Awaited<ReturnType<typeof listRoutingModels>>,
+  TError = ErrorType<unknown>,
+>(options?: {
+  query?: UseQueryOptions<
+    Awaited<ReturnType<typeof listRoutingModels>>,
+    TError,
+    TData
+  >;
+  request?: SecondParameter<typeof customFetch>;
+}): UseQueryResult<TData, TError> & { queryKey: QueryKey } {
+  const queryOptions = getListRoutingModelsQueryOptions(options);
+
+  const query = useQuery(queryOptions) as UseQueryResult<TData, TError> & {
+    queryKey: QueryKey;
+  };
+
+  return { ...query, queryKey: queryOptions.queryKey };
+}
 
 /**
  * @summary List all chat sessions for current user

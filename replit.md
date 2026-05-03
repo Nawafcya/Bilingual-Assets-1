@@ -1,34 +1,25 @@
 # Bilingual Assets Platform
 
-Full-stack Arabic/English (RTL/LTR) AI platform with RLM (Recursive Language Model) compression engine that reduces AI token costs by chunking and summarizing conversation history.
+Full-stack Arabic/English platform with intelligent multi-model AI routing, RLM compression, and asset management.
 
 ## Architecture
+- **Frontend** (`artifacts/bilingual-assets`): React + Vite + Tailwind, RTL/LTR LanguageContext, Cairo/Outfit fonts.
+- **Backend** (`artifacts/api-server`): Express + Drizzle ORM + PostgreSQL.
+- **Shared** (`lib/`): OpenAPI spec → Orval-generated React Query client + Zod validators.
 
-- **Monorepo**: pnpm workspaces with TypeScript project references
-- **Frontend**: `artifacts/bilingual-assets` — React + Vite + wouter + shadcn/ui + Tailwind + Recharts
-- **Backend**: `artifacts/api-server` — Express 5 + Drizzle ORM + Postgres
-- **API contract**: `lib/api-spec/openapi.yaml` drives orval codegen
-- **Generated clients**: `lib/api-client-react` (React Query hooks), `lib/api-zod` (validators)
-- **Database**: `lib/db` with Drizzle schemas for users, chat, assets, usage
+## Key Modules
+- `artifacts/api-server/src/lib/router.ts` — Intelligent model router. Scores models by cost, speed, quality, complexity. Open-source models get a bonus.
+- `artifacts/api-server/src/lib/rlm.ts` — RLM compression engine, sensitive-data redaction, multi-provider dispatch (OpenAI, Anthropic, Ollama, vLLM), quantum parallel mode.
+- `artifacts/api-server/src/routes/chat.ts` — `/chat/send`, `/chat/compress`, `/routing/models`, `/chat/sessions`.
 
-## Key features
+## Routing Modes
+- **auto** — Picks the best model for the prompt (default).
+- **quantum** — Runs top 3 models in parallel, scores responses, returns the winner; reports `quantumCandidates` and `speedupFactor`.
+- Explicit: `gpt-4o`, `gpt-4o-mini`, `claude-sonnet`, `claude-haiku`, `ollama`, `vllm`.
 
-- JWT auth (bcrypt, 30-day tokens) with org registration
-- RLM compression: chunks of 10 messages, summarizes older via gpt-4o-mini, keeps last 10 verbatim
-- Sensitive data redaction: regex for emails, Saudi phones, IDs, IBANs, card numbers
-- Multi-model routing: OpenAI (gpt-4o, gpt-4o-mini) + Anthropic (claude-haiku-4-5, claude-sonnet-4-5)
-- Asset library CRUD with bilingual metadata
-- Usage dashboard with daily token/cost aggregation
-- Full RTL/LTR via LanguageContext, Cairo (Arabic) / Outfit (English) fonts
-- Dark mode + language toggle in navbar
+## Required Env Vars
+- `JWT_SECRET` (required)
+- `DATABASE_URL` (provided by platform)
+- Optional providers: `OPENAI_API_KEY`, `ANTHROPIC_API_KEY`, `OLLAMA_BASE_URL` (+ `OLLAMA_MODEL`), `VLLM_BASE_URL` (+ `VLLM_MODEL`, `VLLM_API_KEY`).
 
-## Required env
-
-- `DATABASE_URL` — provisioned Postgres
-- `JWT_SECRET` — required, server fails loudly without it
-- `OPENAI_API_KEY` — optional; falls back to demo response if missing
-- `ANTHROPIC_API_KEY` — optional; falls back to demo response if missing
-
-## Running
-
-Workflows are configured per artifact. The frontend reads JWT from `localStorage` key `ba_token`.
+If no providers are configured, `/chat/send` returns a demo response so the UI works without keys.

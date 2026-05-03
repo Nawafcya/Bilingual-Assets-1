@@ -1,5 +1,5 @@
 import { Router, type IRouter } from "express";
-import { eq, gte, sql } from "drizzle-orm";
+import { eq, and, gte, sql } from "drizzle-orm";
 import { db, usageLogsTable, assetsTable, chatSessionsTable } from "@workspace/db";
 import { GetUsageStatsQueryParams } from "@workspace/api-zod";
 import { requireAuth, type AuthRequest } from "../lib/auth";
@@ -25,9 +25,10 @@ router.get("/usage/stats", requireAuth, async (req: AuthRequest, res): Promise<v
     requestCount: sql<number>`COUNT(*)`.as("request_count"),
   })
     .from(usageLogsTable)
-    .where(
-      eq(usageLogsTable.userId, userId)
-    )
+    .where(and(
+      eq(usageLogsTable.userId, userId),
+      gte(usageLogsTable.createdAt, since),
+    ))
     .groupBy(sql`DATE(${usageLogsTable.createdAt})`)
     .orderBy(sql`DATE(${usageLogsTable.createdAt})`);
 

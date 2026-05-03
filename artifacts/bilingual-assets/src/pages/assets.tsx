@@ -21,7 +21,7 @@ export default function Assets() {
   const [type, setType] = useState<ListAssetsType | "all">("all");
   const [lang, setLang] = useState<ListAssetsLang | "all">("all");
 
-  const queryParams: any = {};
+  const queryParams: { search?: string; type?: ListAssetsType; lang?: ListAssetsLang } = {};
   if (search) queryParams.search = search;
   if (type !== "all") queryParams.type = type;
   if (lang !== "all") queryParams.lang = lang;
@@ -78,7 +78,7 @@ export default function Assets() {
             data-testid="input-search-assets"
           />
         </div>
-        <Select value={type} onValueChange={(v: any) => setType(v)}>
+        <Select value={type} onValueChange={(v: string) => setType(v as ListAssetsType | "all")}>
           <SelectTrigger className="w-full sm:w-[180px] bg-background">
             <SelectValue placeholder={t("allTypes")} />
           </SelectTrigger>
@@ -90,7 +90,7 @@ export default function Assets() {
             <SelectItem value="image">Image</SelectItem>
           </SelectContent>
         </Select>
-        <Select value={lang} onValueChange={(v: any) => setLang(v)}>
+        <Select value={lang} onValueChange={(v: string) => setLang(v as ListAssetsLang | "all")}>
           <SelectTrigger className="w-full sm:w-[180px] bg-background">
             <SelectValue placeholder={t("allLanguages")} />
           </SelectTrigger>

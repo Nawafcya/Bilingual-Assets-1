@@ -1,27 +1,48 @@
 import OpenAI from "openai";
 import Anthropic from "@anthropic-ai/sdk";
 import { logger } from "./logger";
+import { MODELS, type ModelInfo, isProviderAvailable, getAvailableModels, routeModel, estimateComplexity } from "./router";
 
-interface Message {
-  role: "user" | "assistant";
+function scoreModelForComplexity(m: ModelInfo, complexity: "simple" | "medium" | "complex"): number {
+  const costScore = m.costPer1kTokens === 0 ? 10 : Math.max(1, 10 - m.costPer1kTokens * 2000);
+  const qualityWeight = complexity === "complex" ? 3 : complexity === "medium" ? 2 : 1;
+  const speedWeight = complexity === "simple" ? 3 : 2;
+  return m.qualityScore * qualityWeight + m.speedScore * speedWeight + costScore * 2 + (m.openSource ? 5 : 0);
+}
+
+export interface Message {
+  role: "user" | "assistant" | "system";
   content: string;
 }
 
-interface CompressionResult {
+export interface CompressionResult {
   compressedMessages: Message[];
   originalTokens: number;
   compressedTokens: number;
+  tokensSaved: number;
   compressionRatio: number;
+  estimatedCostSaved: number;
+  redactedItems: string[];
 }
 
-interface ChatResult {
+export interface QuantumCandidate {
+  model: string;
+  score: number;
+  latencyMs: number;
+}
+
+export interface ChatResult {
   response: string;
+  routedTo: string;
+  routingReason: string;
   originalTokens: number;
   compressedTokens: number;
   responseTokens: number;
   compressionRatio: number;
   estimatedCostSaved: number;
+  speedupFactor: number;
   redactedItems: string[];
+  quantumCandidates?: QuantumCandidate[];
 }
 
 const CHUNK_SIZE = 10;
@@ -30,17 +51,12 @@ function estimateTokens(text: string): number {
   return Math.ceil(text.length / 4);
 }
 
-function estimateCost(tokens: number, model: string): number {
-  const pricing: Record<string, number> = {
-    "gpt-4o": 0.0025 / 1000,
-    "gpt-4o-mini": 0.00015 / 1000,
-    "claude-sonnet": 0.003 / 1000,
-    "claude-haiku": 0.00025 / 1000,
-  };
-  return tokens * (pricing[model] ?? 0.00015 / 1000);
+function estimateCost(tokens: number, modelId: string): number {
+  const m = MODELS.find(x => x.id === modelId);
+  return tokens * ((m?.costPer1kTokens ?? 0.00015) / 1000);
 }
 
-function redactSensitiveData(text: string): { redacted: string; items: string[] } {
+export function redactSensitiveData(text: string): { redacted: string; items: string[] } {
   const items: string[] = [];
   let redacted = text;
 
@@ -54,8 +70,7 @@ function redactSensitiveData(text: string): { redacted: string; items: string[] 
   ];
 
   for (const { regex, label, replacement } of patterns) {
-    const matches = redacted.match(regex);
-    if (matches && matches.length > 0) {
+    if (regex.test(redacted)) {
       items.push(label);
       redacted = redacted.replace(regex, replacement);
     }
@@ -64,22 +79,11 @@ function redactSensitiveData(text: string): { redacted: string; items: string[] 
   return { redacted, items };
 }
 
-async function summarizeChunk(messages: Message[], model: "gpt-4o-mini" | "claude-haiku"): Promise<string> {
+async function summarizeChunk(messages: Message[]): Promise<string> {
   const text = messages.map(m => `${m.role}: ${m.content}`).join("\n");
-  const prompt = `Summarize the following conversation excerpt into a concise, information-dense summary that preserves all key facts, decisions, context, and technical details. Keep it under 200 words:\n\n${text}`;
+  const prompt = `Summarize the following conversation excerpt into a concise, information-dense summary preserving all key facts, decisions, context, and technical details. Keep under 200 words:\n\n${text}`;
 
-  if (model === "claude-haiku") {
-    if (!process.env.ANTHROPIC_API_KEY) return text;
-    const client = new Anthropic({ apiKey: process.env.ANTHROPIC_API_KEY });
-    const response = await client.messages.create({
-      model: "claude-haiku-4-5",
-      max_tokens: 300,
-      messages: [{ role: "user", content: prompt }],
-    });
-    const block = response.content[0];
-    return block.type === "text" ? block.text : text;
-  } else {
-    if (!process.env.OPENAI_API_KEY) return text;
+  if (process.env.OPENAI_API_KEY) {
     const client = new OpenAI({ apiKey: process.env.OPENAI_API_KEY });
     const response = await client.chat.completions.create({
       model: "gpt-4o-mini",
@@ -88,48 +92,192 @@ async function summarizeChunk(messages: Message[], model: "gpt-4o-mini" | "claud
     });
     return response.choices[0]?.message?.content ?? text;
   }
+  if (process.env.ANTHROPIC_API_KEY) {
+    const client = new Anthropic({ apiKey: process.env.ANTHROPIC_API_KEY });
+    const response = await client.messages.create({
+      model: "claude-haiku-4-5",
+      max_tokens: 300,
+      messages: [{ role: "user", content: prompt }],
+    });
+    const block = response.content[0];
+    return block.type === "text" ? block.text : text;
+  }
+  if (process.env.OLLAMA_BASE_URL) {
+    const r = await fetch(`${process.env.OLLAMA_BASE_URL}/api/generate`, {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ model: process.env.OLLAMA_MODEL ?? "llama3", prompt, stream: false }),
+    });
+    if (r.ok) {
+      const data = await r.json() as { response?: string };
+      return data.response ?? text;
+    }
+  }
+  return text;
 }
 
-export async function compressMessages(messages: Message[]): Promise<CompressionResult> {
-  if (messages.length <= CHUNK_SIZE) {
-    const totalText = messages.map(m => m.content).join(" ");
-    const tokens = estimateTokens(totalText);
+export async function compressMessages(messages: Message[], enableRedaction: boolean = true): Promise<CompressionResult> {
+  let processed = messages;
+  const allRedacted = new Set<string>();
+  if (enableRedaction) {
+    processed = messages.map(m => {
+      const r = redactSensitiveData(m.content);
+      r.items.forEach(i => allRedacted.add(i));
+      return { ...m, content: r.redacted };
+    });
+  }
+
+  const originalText = processed.map(m => m.content).join(" ");
+  const originalTokens = estimateTokens(originalText);
+
+  if (processed.length <= CHUNK_SIZE) {
     return {
-      compressedMessages: messages,
-      originalTokens: tokens,
-      compressedTokens: tokens,
+      compressedMessages: processed,
+      originalTokens,
+      compressedTokens: originalTokens,
+      tokensSaved: 0,
       compressionRatio: 1,
+      estimatedCostSaved: 0,
+      redactedItems: [...allRedacted],
     };
   }
 
-  const originalText = messages.map(m => m.content).join(" ");
-  const originalTokens = estimateTokens(originalText);
-
-  const recentMessages = messages.slice(-CHUNK_SIZE);
-  const olderMessages = messages.slice(0, -CHUNK_SIZE);
-
+  const recent = processed.slice(-CHUNK_SIZE);
+  const older = processed.slice(0, -CHUNK_SIZE);
   const chunks: Message[][] = [];
-  for (let i = 0; i < olderMessages.length; i += CHUNK_SIZE) {
-    chunks.push(olderMessages.slice(i, i + CHUNK_SIZE));
-  }
+  for (let i = 0; i < older.length; i += CHUNK_SIZE) chunks.push(older.slice(i, i + CHUNK_SIZE));
 
   const summaries: Message[] = [];
   for (const chunk of chunks) {
     try {
-      const summary = await summarizeChunk(chunk, "gpt-4o-mini");
+      const summary = await summarizeChunk(chunk);
       summaries.push({ role: "assistant", content: `[CONTEXT SUMMARY]: ${summary}` });
     } catch (err) {
-      logger.warn({ err }, "Failed to summarize chunk, keeping original");
+      logger.warn({ err }, "Chunk summarization failed");
       summaries.push(...chunk);
     }
   }
 
-  const compressedMessages = [...summaries, ...recentMessages];
-  const compressedText = compressedMessages.map(m => m.content).join(" ");
+  const compressed = [...summaries, ...recent];
+  const compressedText = compressed.map(m => m.content).join(" ");
   const compressedTokens = estimateTokens(compressedText);
-  const compressionRatio = originalTokens > 0 ? compressedTokens / originalTokens : 1;
+  const tokensSaved = Math.max(0, originalTokens - compressedTokens);
+  const ratio = originalTokens > 0 ? compressedTokens / originalTokens : 1;
+  const estimatedCostSaved = estimateCost(tokensSaved, "gpt-4o");
 
-  return { compressedMessages, originalTokens, compressedTokens, compressionRatio };
+  return {
+    compressedMessages: compressed,
+    originalTokens,
+    compressedTokens,
+    tokensSaved,
+    compressionRatio: ratio,
+    estimatedCostSaved,
+    redactedItems: [...allRedacted],
+  };
+}
+
+async function callOpenAI(model: string, system: string, messages: Message[]): Promise<{ text: string; inputTokens: number; outputTokens: number }> {
+  const client = new OpenAI({ apiKey: process.env.OPENAI_API_KEY });
+  const openaiModel = model === "gpt-4o" ? "gpt-4o" : "gpt-4o-mini";
+  const response = await client.chat.completions.create({
+    model: openaiModel,
+    messages: [
+      { role: "system", content: system },
+      ...messages.map(m => ({ role: m.role, content: m.content })),
+    ],
+    max_tokens: 2048,
+  });
+  return {
+    text: response.choices[0]?.message?.content ?? "",
+    inputTokens: response.usage?.prompt_tokens ?? estimateTokens(messages.map(m => m.content).join(" ")),
+    outputTokens: response.usage?.completion_tokens ?? estimateTokens(response.choices[0]?.message?.content ?? ""),
+  };
+}
+
+async function callAnthropic(model: string, system: string, messages: Message[]): Promise<{ text: string; inputTokens: number; outputTokens: number }> {
+  const client = new Anthropic({ apiKey: process.env.ANTHROPIC_API_KEY });
+  const claudeModel = model === "claude-sonnet" ? "claude-sonnet-4-5" : "claude-haiku-4-5";
+  const response = await client.messages.create({
+    model: claudeModel,
+    max_tokens: 2048,
+    system,
+    messages: messages
+      .filter((m): m is Message & { role: "user" | "assistant" } => m.role !== "system")
+      .map(m => ({ role: m.role, content: m.content })),
+  });
+  const block = response.content[0];
+  return {
+    text: block.type === "text" ? block.text : "",
+    inputTokens: response.usage.input_tokens,
+    outputTokens: response.usage.output_tokens,
+  };
+}
+
+async function callOllama(system: string, messages: Message[]): Promise<{ text: string; inputTokens: number; outputTokens: number }> {
+  const baseUrl = process.env.OLLAMA_BASE_URL!;
+  const ollamaModel = process.env.OLLAMA_MODEL ?? "llama3";
+  const r = await fetch(`${baseUrl}/api/chat`, {
+    method: "POST",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify({
+      model: ollamaModel,
+      stream: false,
+      messages: [{ role: "system", content: system }, ...messages],
+    }),
+  });
+  if (!r.ok) throw new Error(`Ollama error: ${r.status}`);
+  const data = await r.json() as { message?: { content?: string }; eval_count?: number; prompt_eval_count?: number };
+  return {
+    text: data.message?.content ?? "",
+    inputTokens: data.prompt_eval_count ?? estimateTokens(messages.map(m => m.content).join(" ")),
+    outputTokens: data.eval_count ?? estimateTokens(data.message?.content ?? ""),
+  };
+}
+
+async function callVLLM(system: string, messages: Message[]): Promise<{ text: string; inputTokens: number; outputTokens: number }> {
+  const baseUrl = process.env.VLLM_BASE_URL!;
+  const vllmModel = process.env.VLLM_MODEL ?? "mistralai/Mistral-7B-Instruct-v0.2";
+  const r = await fetch(`${baseUrl}/v1/chat/completions`, {
+    method: "POST",
+    headers: {
+      "Content-Type": "application/json",
+      ...(process.env.VLLM_API_KEY ? { Authorization: `Bearer ${process.env.VLLM_API_KEY}` } : {}),
+    },
+    body: JSON.stringify({
+      model: vllmModel,
+      messages: [{ role: "system", content: system }, ...messages],
+      max_tokens: 2048,
+    }),
+  });
+  if (!r.ok) throw new Error(`vLLM error: ${r.status}`);
+  const data = await r.json() as {
+    choices?: Array<{ message?: { content?: string } }>;
+    usage?: { prompt_tokens?: number; completion_tokens?: number };
+  };
+  const text = data.choices?.[0]?.message?.content ?? "";
+  return {
+    text,
+    inputTokens: data.usage?.prompt_tokens ?? estimateTokens(messages.map(m => m.content).join(" ")),
+    outputTokens: data.usage?.completion_tokens ?? estimateTokens(text),
+  };
+}
+
+async function dispatchToProvider(provider: ModelInfo["provider"], modelId: string, system: string, messages: Message[]) {
+  switch (provider) {
+    case "openai": return callOpenAI(modelId, system, messages);
+    case "anthropic": return callAnthropic(modelId, system, messages);
+    case "ollama": return callOllama(system, messages);
+    case "vllm": return callVLLM(system, messages);
+  }
+}
+
+function scoreResponse(text: string): number {
+  if (!text) return 0;
+  const length = text.length;
+  const sentences = text.split(/[.!?]+/).filter(s => s.trim().length > 0).length;
+  const lengthScore = Math.min(10, length / 100);
+  const structureScore = Math.min(5, sentences / 2);
+  return lengthScore + structureScore;
 }
 
 export async function sendChatWithRLM(params: {
@@ -144,11 +292,10 @@ export async function sendChatWithRLM(params: {
 
   let processedMessage = newMessage;
   let redactedItems: string[] = [];
-
   if (enableRedaction) {
-    const result = redactSensitiveData(newMessage);
-    processedMessage = result.redacted;
-    redactedItems = result.items;
+    const r = redactSensitiveData(newMessage);
+    processedMessage = r.redacted;
+    redactedItems = r.items;
   }
 
   const allMessages: Message[] = [...messages, { role: "user", content: processedMessage }];
@@ -160,13 +307,13 @@ export async function sendChatWithRLM(params: {
 
   if (enableCompression && allMessages.length > CHUNK_SIZE) {
     try {
-      const compressed = await compressMessages(allMessages.slice(0, -1));
+      const compressed = await compressMessages(allMessages.slice(0, -1), false);
       messagesToSend = [...compressed.compressedMessages, { role: "user", content: processedMessage }];
       originalTokens = compressed.originalTokens + estimateTokens(processedMessage);
       compressedTokens = compressed.compressedTokens + estimateTokens(processedMessage);
       compressionRatio = compressed.compressionRatio;
     } catch (err) {
-      logger.warn({ err }, "Compression failed, using original messages");
+      logger.warn({ err }, "Compression failed");
     }
   }
 
@@ -174,72 +321,102 @@ export async function sendChatWithRLM(params: {
     ? "أنت مساعد ذكاء اصطناعي متخصص في مساعدة الشركات والحكومات. أجب باللغة العربية بشكل واضح ومهني."
     : "You are a professional AI assistant specializing in enterprise and government workflows. Respond clearly and professionally.";
 
-  let responseText = "";
-  let responseTokens = 0;
+  const available = getAvailableModels();
 
-  const hasOpenAI = !!process.env.OPENAI_API_KEY;
-  const hasAnthropic = !!process.env.ANTHROPIC_API_KEY;
-  if (!hasOpenAI && !hasAnthropic) {
+  if (available.length === 0) {
     const fallback = language === "ar"
-      ? `هذا رد تجريبي. لتفعيل الذكاء الاصطناعي بشكل كامل، يرجى إضافة مفتاح OPENAI_API_KEY أو ANTHROPIC_API_KEY في إعدادات المشروع.\n\nاستلمت رسالتك: "${processedMessage.slice(0, 200)}"`
-      : `This is a demo response. To enable full AI functionality, add OPENAI_API_KEY or ANTHROPIC_API_KEY to your project secrets.\n\nReceived: "${processedMessage.slice(0, 200)}"`;
+      ? `هذا رد تجريبي. لتفعيل الذكاء الاصطناعي بشكل كامل، يرجى إضافة OPENAI_API_KEY أو ANTHROPIC_API_KEY أو ضبط OLLAMA_BASE_URL أو VLLM_BASE_URL في الإعدادات.\n\nاستلمت رسالتك: "${processedMessage.slice(0, 200)}"`
+      : `This is a demo response. To enable full AI, configure OPENAI_API_KEY, ANTHROPIC_API_KEY, OLLAMA_BASE_URL, or VLLM_BASE_URL.\n\nReceived: "${processedMessage.slice(0, 200)}"`;
     return {
       response: fallback,
+      routedTo: "demo",
+      routingReason: "No AI providers configured",
       originalTokens,
       compressedTokens,
       responseTokens: estimateTokens(fallback),
       compressionRatio,
       estimatedCostSaved: 0,
+      speedupFactor: 1,
       redactedItems,
     };
   }
 
-  if (model.startsWith("claude")) {
-    if (!hasAnthropic) {
-      throw new Error("ANTHROPIC_API_KEY is not configured");
+  if (model === "quantum") {
+    const complexity = estimateComplexity(processedMessage);
+    const candidates = [...available]
+      .sort((a, b) => scoreModelForComplexity(b, complexity) - scoreModelForComplexity(a, complexity))
+      .slice(0, Math.min(3, available.length));
+    const settled = await Promise.allSettled(
+      candidates.map(async c => {
+        const start = Date.now();
+        const result = await dispatchToProvider(c.provider, c.id, systemPrompt, messagesToSend);
+        return { candidate: c, result, latencyMs: Date.now() - start };
+      })
+    );
+
+    const successful = settled
+      .filter((s): s is PromiseFulfilledResult<{ candidate: ModelInfo; result: { text: string; inputTokens: number; outputTokens: number }; latencyMs: number }> => s.status === "fulfilled")
+      .map(s => s.value);
+
+    if (successful.length === 0) {
+      throw new Error("All quantum candidates failed");
     }
-    const client = new Anthropic({ apiKey: process.env.ANTHROPIC_API_KEY });
-    const claudeModel = model === "claude-sonnet" ? "claude-sonnet-4-5" : "claude-haiku-4-5";
-    const response = await client.messages.create({
-      model: claudeModel,
-      max_tokens: 2048,
-      system: systemPrompt,
-      messages: messagesToSend.map(m => ({ role: m.role, content: m.content })),
-    });
-    const block = response.content[0];
-    responseText = block.type === "text" ? block.text : "";
-    responseTokens = response.usage.output_tokens;
-    compressedTokens = response.usage.input_tokens;
-  } else {
-    if (!hasOpenAI) {
-      throw new Error("OPENAI_API_KEY is not configured");
-    }
-    const client = new OpenAI({ apiKey: process.env.OPENAI_API_KEY });
-    const openaiModel = model === "gpt-4o" ? "gpt-4o" : "gpt-4o-mini";
-    const response = await client.chat.completions.create({
-      model: openaiModel,
-      messages: [
-        { role: "system", content: systemPrompt },
-        ...messagesToSend.map(m => ({ role: m.role as "user" | "assistant", content: m.content })),
-      ],
-      max_tokens: 2048,
-    });
-    responseText = response.choices[0]?.message?.content ?? "";
-    responseTokens = response.usage?.completion_tokens ?? estimateTokens(responseText);
-    compressedTokens = response.usage?.prompt_tokens ?? compressedTokens;
-    originalTokens = Math.max(originalTokens, compressedTokens);
+
+    const scored = successful.map(s => ({
+      ...s,
+      score: scoreResponse(s.result.text) + s.candidate.qualityScore - (s.latencyMs / 1000),
+    }));
+    scored.sort((a, b) => b.score - a.score);
+    const winner = scored[0];
+
+    const baselineLatency = Math.max(...scored.map(s => s.latencyMs));
+    const speedupFactor = Math.max(1, baselineLatency / Math.max(1, winner.latencyMs));
+    const tokensSaved = Math.max(0, originalTokens - compressedTokens);
+
+    return {
+      response: winner.result.text,
+      routedTo: winner.candidate.id,
+      routingReason: `Quantum mode: evaluated ${successful.length} models in parallel; ${winner.candidate.displayName} won (score=${winner.score.toFixed(1)}, ${winner.latencyMs}ms)`,
+      originalTokens,
+      compressedTokens: winner.result.inputTokens,
+      responseTokens: winner.result.outputTokens,
+      compressionRatio,
+      estimatedCostSaved: estimateCost(tokensSaved, winner.candidate.id),
+      speedupFactor,
+      redactedItems,
+      quantumCandidates: scored.map(s => ({ model: s.candidate.id, score: s.score, latencyMs: s.latencyMs })),
+    };
   }
 
-  const tokensSaved = originalTokens - compressedTokens;
-  const estimatedCostSaved = Math.max(0, estimateCost(tokensSaved, model));
+  const decision = routeModel(processedMessage, model);
+  const result = await dispatchToProvider(decision.model.provider, decision.model.id, systemPrompt, messagesToSend);
+  const tokensSaved = Math.max(0, originalTokens - result.inputTokens);
+  const compressionSaved = estimateCost(tokensSaved, decision.model.id);
+  const openSourceSaved = decision.model.openSource ? estimateCost(result.inputTokens + result.outputTokens, "gpt-4o") : 0;
 
   return {
-    response: responseText,
+    response: result.text,
+    routedTo: decision.model.id,
+    routingReason: decision.reason,
     originalTokens,
-    compressedTokens,
-    responseTokens,
+    compressedTokens: result.inputTokens,
+    responseTokens: result.outputTokens,
     compressionRatio,
-    estimatedCostSaved,
+    estimatedCostSaved: compressionSaved + openSourceSaved,
+    speedupFactor: decision.speedupFactor,
     redactedItems,
   };
+}
+
+export function listModelCapabilities() {
+  return MODELS.map(m => ({
+    id: m.id,
+    provider: m.provider,
+    displayName: m.displayName,
+    costPer1kTokens: m.costPer1kTokens,
+    speedScore: m.speedScore,
+    qualityScore: m.qualityScore,
+    available: isProviderAvailable(m.provider),
+    openSource: m.openSource,
+  }));
 }

@@ -72,8 +72,8 @@ export default function AssetFormPage() {
         titleEn: asset.titleEn,
         descriptionAr: asset.descriptionAr || "",
         descriptionEn: asset.descriptionEn || "",
-        fileType: asset.fileType as any,
-        language: asset.language as any,
+        fileType: asset.fileType as AssetForm["fileType"],
+        language: asset.language as AssetForm["language"],
         isConfidential: asset.isConfidential,
         tags: asset.tags?.join(", ") || "",
       });
@@ -95,7 +95,7 @@ export default function AssetFormPage() {
           descriptionAr: data.descriptionAr,
           descriptionEn: data.descriptionEn,
           isConfidential: data.isConfidential,
-          language: data.language as any,
+          language: data.language,
           tags: tagsArray,
         }
       }, {
@@ -104,7 +104,7 @@ export default function AssetFormPage() {
           queryClient.invalidateQueries({ queryKey: getGetAssetQueryKey(assetId) });
           setLocation("/assets");
         },
-        onError: (err: any) => {
+        onError: (err: Error) => {
           toast({ title: "Failed to update asset", description: err.message, variant: "destructive" });
         }
       });
@@ -115,8 +115,8 @@ export default function AssetFormPage() {
           titleEn: data.titleEn,
           descriptionAr: data.descriptionAr,
           descriptionEn: data.descriptionEn,
-          fileType: data.fileType as any,
-          language: data.language as any,
+          fileType: data.fileType,
+          language: data.language,
           isConfidential: data.isConfidential,
           tags: tagsArray,
         }
@@ -125,7 +125,7 @@ export default function AssetFormPage() {
           toast({ title: "Asset created successfully" });
           setLocation("/assets");
         },
-        onError: (err: any) => {
+        onError: (err: Error) => {
           toast({ title: "Failed to create asset", description: err.message, variant: "destructive" });
         }
       });
@@ -231,8 +231,8 @@ export default function AssetFormPage() {
               <div className="space-y-2">
                 <Label>{t("fileType")}</Label>
                 <Select 
-                  disabled={isEdit} 
-                  onValueChange={(v: any) => form.setValue("fileType", v)} 
+                  disabled={!!isEdit} 
+                  onValueChange={(v: string) => form.setValue("fileType", v as AssetForm["fileType"])} 
                   defaultValue={form.getValues("fileType")}
                 >
                   <SelectTrigger className="bg-background">
@@ -252,7 +252,7 @@ export default function AssetFormPage() {
               <div className="space-y-2">
                 <Label>Content Language</Label>
                 <Select 
-                  onValueChange={(v: any) => form.setValue("language", v)} 
+                  onValueChange={(v: string) => form.setValue("language", v as AssetForm["language"])} 
                   defaultValue={form.getValues("language")}
                 >
                   <SelectTrigger className="bg-background">

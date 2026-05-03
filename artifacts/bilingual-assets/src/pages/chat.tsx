@@ -21,7 +21,7 @@ export default function Chat() {
   const queryClient = useQueryClient();
 
   const [input, setInput] = useState("");
-  const [model, setModel] = useState<SendChatBodyModel>(SendChatBodyModel["gpt-4o-mini"]);
+  const [model, setModel] = useState<SendChatBodyModel>(SendChatBodyModel.auto);
   const [enableCompression, setEnableCompression] = useState(true);
   const [enableRedaction, setEnableRedaction] = useState(true);
   
@@ -129,15 +129,19 @@ export default function Chat() {
               {t("newChat")}
             </Button>
           )}
-          <Select value={model} onValueChange={(v: any) => setModel(v)} disabled={!!sessionId}>
-            <SelectTrigger className="w-[180px] bg-background">
+          <Select value={model} onValueChange={(v: string) => setModel(v as SendChatBodyModel)} disabled={!!sessionId}>
+            <SelectTrigger className="w-[220px] bg-background">
               <SelectValue placeholder={t("model")} />
             </SelectTrigger>
             <SelectContent>
-              <SelectItem value="gpt-4o-mini">GPT-4o Mini</SelectItem>
+              <SelectItem value="auto">⚡ Auto (Smart Routing)</SelectItem>
+              <SelectItem value="quantum">🌌 Quantum (10x Mode)</SelectItem>
               <SelectItem value="gpt-4o">GPT-4o</SelectItem>
-              <SelectItem value="claude-sonnet">Claude 3.5 Sonnet</SelectItem>
-              <SelectItem value="claude-haiku">Claude 3.5 Haiku</SelectItem>
+              <SelectItem value="gpt-4o-mini">GPT-4o Mini</SelectItem>
+              <SelectItem value="claude-sonnet">Claude Sonnet</SelectItem>
+              <SelectItem value="claude-haiku">Claude Haiku</SelectItem>
+              <SelectItem value="ollama">Ollama (Open Source)</SelectItem>
+              <SelectItem value="vllm">vLLM (Self-hosted)</SelectItem>
             </SelectContent>
           </Select>
         </div>

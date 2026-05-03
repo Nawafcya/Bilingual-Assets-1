@@ -64,7 +64,7 @@ export const GetMeResponse = zod.object({
  * @summary Send a chat message with RLM compression
  */
 export const sendChatBodyLanguageDefault = `ar`;
-export const sendChatBodyModelDefault = `gpt-4o-mini`;
+export const sendChatBodyModelDefault = `auto`;
 export const sendChatBodyEnableCompressionDefault = true;
 export const sendChatBodyEnableRedactionDefault = true;
 
@@ -73,7 +73,16 @@ export const SendChatBody = zod.object({
   message: zod.string(),
   language: zod.enum(["ar", "en"]).default(sendChatBodyLanguageDefault),
   model: zod
-    .enum(["gpt-4o", "gpt-4o-mini", "claude-sonnet", "claude-haiku"])
+    .enum([
+      "auto",
+      "quantum",
+      "gpt-4o",
+      "gpt-4o-mini",
+      "claude-sonnet",
+      "claude-haiku",
+      "ollama",
+      "vllm",
+    ])
     .default(sendChatBodyModelDefault),
   enableCompression: zod
     .boolean()
@@ -85,14 +94,84 @@ export const SendChatResponse = zod.object({
   sessionId: zod.string(),
   message: zod.string(),
   model: zod.string(),
+  routedTo: zod
+    .string()
+    .describe("The actual underlying model that handled the request"),
+  routingReason: zod
+    .string()
+    .describe("Explanation of why this model was selected"),
   originalTokens: zod.number(),
   compressedTokens: zod.number(),
   responseTokens: zod.number(),
   compressionRatio: zod.number(),
   estimatedCostSaved: zod.number(),
+  speedupFactor: zod
+    .number()
+    .describe(
+      "How many times faster than the slowest baseline (10x = quantum mode)",
+    ),
   redactedItems: zod.array(zod.string()),
   language: zod.string(),
+  quantumCandidates: zod
+    .array(
+      zod.object({
+        model: zod.string(),
+        score: zod.number(),
+        latencyMs: zod.number(),
+      }),
+    )
+    .optional()
+    .describe("When quantum mode is used, the parallel candidate scores"),
 });
+
+/**
+ * @summary Compress an arbitrary conversation using RLM (without sending to AI)
+ */
+export const compressChatBodyEnableRedactionDefault = true;
+
+export const CompressChatBody = zod.object({
+  messages: zod.array(
+    zod.object({
+      role: zod.enum(["user", "assistant", "system"]),
+      content: zod.string(),
+    }),
+  ),
+  enableRedaction: zod
+    .boolean()
+    .default(compressChatBodyEnableRedactionDefault),
+});
+
+export const CompressChatResponse = zod.object({
+  compressedMessages: zod.array(
+    zod.object({
+      role: zod.string(),
+      content: zod.string(),
+    }),
+  ),
+  originalTokens: zod.number(),
+  compressedTokens: zod.number(),
+  tokensSaved: zod.number(),
+  compressionRatio: zod.number(),
+  estimatedCostSaved: zod.number(),
+  redactedItems: zod.array(zod.string()),
+});
+
+/**
+ * @summary List all available models with their cost, speed, and quality scores
+ */
+export const ListRoutingModelsResponseItem = zod.object({
+  id: zod.string(),
+  provider: zod.string(),
+  displayName: zod.string(),
+  costPer1kTokens: zod.number(),
+  speedScore: zod.number().describe("1-10 (higher is faster)"),
+  qualityScore: zod.number().describe("1-10 (higher is better)"),
+  available: zod.boolean(),
+  openSource: zod.boolean(),
+});
+export const ListRoutingModelsResponse = zod.array(
+  ListRoutingModelsResponseItem,
+);
 
 /**
  * @summary List all chat sessions for current user

@@ -75,10 +75,14 @@ export type SendChatBodyModel =
   (typeof SendChatBodyModel)[keyof typeof SendChatBodyModel];
 
 export const SendChatBodyModel = {
+  auto: "auto",
+  quantum: "quantum",
   "gpt-4o": "gpt-4o",
   "gpt-4o-mini": "gpt-4o-mini",
   "claude-sonnet": "claude-sonnet",
   "claude-haiku": "claude-haiku",
+  ollama: "ollama",
+  vllm: "vllm",
 } as const;
 
 export interface SendChatBody {
@@ -90,17 +94,31 @@ export interface SendChatBody {
   enableRedaction?: boolean;
 }
 
+export type ChatResponseQuantumCandidatesItem = {
+  model: string;
+  score: number;
+  latencyMs: number;
+};
+
 export interface ChatResponse {
   sessionId: string;
   message: string;
   model: string;
+  /** The actual underlying model that handled the request */
+  routedTo: string;
+  /** Explanation of why this model was selected */
+  routingReason: string;
   originalTokens: number;
   compressedTokens: number;
   responseTokens: number;
   compressionRatio: number;
   estimatedCostSaved: number;
+  /** How many times faster than the slowest baseline (10x = quantum mode) */
+  speedupFactor: number;
   redactedItems: string[];
   language: string;
+  /** When quantum mode is used, the parallel candidate scores */
+  quantumCandidates?: ChatResponseQuantumCandidatesItem[];
 }
 
 export interface ChatSession {
@@ -221,6 +239,53 @@ export interface UpdateAssetBody {
   tags?: string[];
   isConfidential?: boolean;
   language?: UpdateAssetBodyLanguage;
+}
+
+export type CompressBodyMessagesItemRole =
+  (typeof CompressBodyMessagesItemRole)[keyof typeof CompressBodyMessagesItemRole];
+
+export const CompressBodyMessagesItemRole = {
+  user: "user",
+  assistant: "assistant",
+  system: "system",
+} as const;
+
+export type CompressBodyMessagesItem = {
+  role: CompressBodyMessagesItemRole;
+  content: string;
+};
+
+export interface CompressBody {
+  messages: CompressBodyMessagesItem[];
+  enableRedaction?: boolean;
+}
+
+export type CompressResponseCompressedMessagesItem = {
+  role: string;
+  content: string;
+};
+
+export interface CompressResponse {
+  compressedMessages: CompressResponseCompressedMessagesItem[];
+  originalTokens: number;
+  compressedTokens: number;
+  tokensSaved: number;
+  compressionRatio: number;
+  estimatedCostSaved: number;
+  redactedItems: string[];
+}
+
+export interface ModelCapability {
+  id: string;
+  provider: string;
+  displayName: string;
+  costPer1kTokens: number;
+  /** 1-10 (higher is faster) */
+  speedScore: number;
+  /** 1-10 (higher is better) */
+  qualityScore: number;
+  available: boolean;
+  openSource: boolean;
 }
 
 export interface UsageDataPoint {

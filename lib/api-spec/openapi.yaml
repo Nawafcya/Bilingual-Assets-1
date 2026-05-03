@@ -136,6 +136,50 @@ paths:
               schema:
                 $ref: "#/components/schemas/ErrorResponse"
 
+  /chat/compress:
+    post:
+      operationId: compressChat
+      tags: [chat]
+      summary: Compress an arbitrary conversation using RLM (without sending to AI)
+      security:
+        - bearerAuth: []
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/CompressBody"
+      responses:
+        "200":
+          description: Compression result
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/CompressResponse"
+        "401":
+          description: Unauthorized
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorResponse"
+
+  /routing/models:
+    get:
+      operationId: listRoutingModels
+      tags: [chat]
+      summary: List all available models with their cost, speed, and quality scores
+      security:
+        - bearerAuth: []
+      responses:
+        "200":
+          description: Available models with routing metadata
+          content:
+            application/json:
+              schema:
+                type: array
+                items:
+                  $ref: "#/components/schemas/ModelCapability"
+
   /chat/sessions:
     get:
       operationId: listChatSessions
@@ -432,8 +476,8 @@ components:
           default: ar
         model:
           type: string
-          enum: [gpt-4o, gpt-4o-mini, claude-sonnet, claude-haiku]
-          default: gpt-4o-mini
+          enum: [auto, quantum, gpt-4o, gpt-4o-mini, claude-sonnet, claude-haiku, ollama, vllm]
+          default: auto
         enableCompression:
           type: boolean
           default: true
@@ -451,6 +495,12 @@ components:
           type: string
         model:
           type: string
+        routedTo:
+          type: string
+          description: The actual underlying model that handled the request
+        routingReason:
+          type: string
+          description: Explanation of why this model was selected
         originalTokens:
           type: integer
         compressedTokens:
@@ -461,13 +511,29 @@ components:
           type: number
         estimatedCostSaved:
           type: number
+        speedupFactor:
+          type: number
+          description: How many times faster than the slowest baseline (10x = quantum mode)
         redactedItems:
           type: array
           items:
             type: string
         language:
           type: string
-      required: [sessionId, message, model, originalTokens, compressedTokens, responseTokens, compressionRatio, estimatedCostSaved, redactedItems, language]
+        quantumCandidates:
+          type: array
+          description: When quantum mode is used, the parallel candidate scores
+          items:
+            type: object
+            properties:
+              model:
+                type: string
+              score:
+                type: number
+              latencyMs:
+                type: integer
+            required: [model, score, latencyMs]
+      required: [sessionId, message, model, routedTo, routingReason, originalTokens, compressedTokens, responseTokens, compressionRatio, estimatedCostSaved, speedupFactor, redactedItems, language]
 
     ChatSession:
       type: object
@@ -625,6 +691,77 @@ components:
         language:
           type: string
           enum: [ar, en, both]
+
+    CompressBody:
+      type: object
+      properties:
+        messages:
+          type: array
+          items:
+            type: object
+            properties:
+              role:
+                type: string
+                enum: [user, assistant, system]
+              content:
+                type: string
+            required: [role, content]
+        enableRedaction:
+          type: boolean
+          default: true
+      required: [messages]
+
+    CompressResponse:
+      type: object
+      properties:
+        compressedMessages:
+          type: array
+          items:
+            type: object
+            properties:
+              role:
+                type: string
+              content:
+                type: string
+            required: [role, content]
+        originalTokens:
+          type: integer
+        compressedTokens:
+          type: integer
+        tokensSaved:
+          type: integer
+        compressionRatio:
+          type: number
+        estimatedCostSaved:
+          type: number
+        redactedItems:
+          type: array
+          items:
+            type: string
+      required: [compressedMessages, originalTokens, compressedTokens, tokensSaved, compressionRatio, estimatedCostSaved, redactedItems]
+
+    ModelCapability:
+      type: object
+      properties:
+        id:
+          type: string
+        provider:
+          type: string
+        displayName:
+          type: string
+        costPer1kTokens:
+          type: number
+        speedScore:
+          type: integer
+          description: 1-10 (higher is faster)
+        qualityScore:
+          type: integer
+          description: 1-10 (higher is better)
+        available:
+          type: boolean
+        openSource:
+          type: boolean
+      required: [id, provider, displayName, costPer1kTokens, speedScore, qualityScore, available, openSource]
 
     UsageStats:
       type: object

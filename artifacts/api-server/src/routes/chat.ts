@@ -1,11 +1,33 @@
 import { Router, type IRouter } from "express";
 import { eq, and, desc, sql } from "drizzle-orm";
 import { db, chatSessionsTable, chatMessagesTable, usageLogsTable } from "@workspace/db";
-import { SendChatBody, GetChatSessionParams } from "@workspace/api-zod";
+import { SendChatBody, GetChatSessionParams, CompressChatBody } from "@workspace/api-zod";
 import { requireAuth, type AuthRequest } from "../lib/auth";
-import { sendChatWithRLM } from "../lib/rlm";
+import { sendChatWithRLM, compressMessages, listModelCapabilities, type Message } from "../lib/rlm";
 
 const router: IRouter = Router();
+
+router.get("/routing/models", requireAuth, async (_req: AuthRequest, res): Promise<void> => {
+  res.json(listModelCapabilities());
+});
+
+router.post("/chat/compress", requireAuth, async (req: AuthRequest, res): Promise<void> => {
+  const parsed = CompressChatBody.safeParse(req.body);
+  if (!parsed.success) {
+    res.status(400).json({ error: "validation_error", message: parsed.error.message });
+    return;
+  }
+  try {
+    const result = await compressMessages(
+      parsed.data.messages as Message[],
+      parsed.data.enableRedaction ?? true,
+    );
+    res.json(result);
+  } catch (err) {
+    const message = err instanceof Error ? err.message : "Compression failed";
+    res.status(502).json({ error: "compression_failed", message });
+  }
+});
 
 router.post("/chat/send", requireAuth, async (req: AuthRequest, res): Promise<void> => {
   const parsed = SendChatBody.safeParse(req.body);
@@ -16,6 +38,7 @@ router.post("/chat/send", requireAuth, async (req: AuthRequest, res): Promise<vo
 
   const { sessionId, message, language, model, enableCompression, enableRedaction } = parsed.data;
   const userId = req.user!.userId;
+  const requestedModel = model ?? "auto";
 
   let sessionIdToUse = sessionId ?? null;
   let existingMessages: Array<{ role: string; content: string }> = [];
@@ -35,25 +58,33 @@ router.post("/chat/send", requireAuth, async (req: AuthRequest, res): Promise<vo
       .where(eq(chatMessagesTable.sessionId, sessionIdToUse))
       .orderBy(chatMessagesTable.createdAt);
   } else {
-    const titlePreview = message.slice(0, 50);
     const [newSession] = await db.insert(chatSessionsTable).values({
       userId,
-      title: titlePreview,
-      model: model ?? "gpt-4o-mini",
+      title: message.slice(0, 50),
+      model: requestedModel,
     }).returning();
     sessionIdToUse = newSession.id;
   }
 
-  const result = await sendChatWithRLM({
-    messages: existingMessages.map(m => ({ role: m.role as "user" | "assistant", content: m.content })),
-    newMessage: message,
-    model: model ?? "gpt-4o-mini",
-    language: language ?? "ar",
-    enableCompression: enableCompression ?? true,
-    enableRedaction: enableRedaction ?? true,
-  });
+  let result;
+  try {
+    result = await sendChatWithRLM({
+      messages: existingMessages
+        .filter((m): m is { role: "user" | "assistant"; content: string } => m.role === "user" || m.role === "assistant")
+        .map(m => ({ role: m.role, content: m.content })),
+      newMessage: message,
+      model: requestedModel,
+      language: language ?? "ar",
+      enableCompression: enableCompression ?? true,
+      enableRedaction: enableRedaction ?? true,
+    });
+  } catch (err) {
+    const errMessage = err instanceof Error ? err.message : "AI provider call failed";
+    res.status(502).json({ error: "ai_provider_failed", message: errMessage });
+    return;
+  }
 
-  const tokensSaved = result.originalTokens - result.compressedTokens;
+  const tokensSaved = Math.max(0, result.originalTokens - result.compressedTokens);
 
   await db.insert(chatMessagesTable).values([
     {
@@ -80,18 +111,18 @@ router.post("/chat/send", requireAuth, async (req: AuthRequest, res): Promise<vo
     .set({
       lastMessageAt: new Date(),
       messageCount: sql`${chatSessionsTable.messageCount} + 2`,
-      totalTokensSaved: sql`${chatSessionsTable.totalTokensSaved} + ${Math.max(0, tokensSaved)}`,
-      model: model ?? "gpt-4o-mini",
+      totalTokensSaved: sql`${chatSessionsTable.totalTokensSaved} + ${tokensSaved}`,
+      model: result.routedTo,
     })
     .where(eq(chatSessionsTable.id, sessionIdToUse));
 
   await db.insert(usageLogsTable).values({
     userId,
-    model: model ?? "gpt-4o-mini",
+    model: result.routedTo,
     originalTokens: result.originalTokens,
     compressedTokens: result.compressedTokens,
     responseTokens: result.responseTokens,
-    tokensSaved: Math.max(0, tokensSaved),
+    tokensSaved,
     compressionRatio: result.compressionRatio,
     estimatedCost: 0,
     estimatedSavings: result.estimatedCostSaved,
@@ -100,14 +131,18 @@ router.post("/chat/send", requireAuth, async (req: AuthRequest, res): Promise<vo
   res.json({
     sessionId: sessionIdToUse,
     message: result.response,
-    model: model ?? "gpt-4o-mini",
+    model: requestedModel,
+    routedTo: result.routedTo,
+    routingReason: result.routingReason,
     originalTokens: result.originalTokens,
     compressedTokens: result.compressedTokens,
     responseTokens: result.responseTokens,
     compressionRatio: result.compressionRatio,
     estimatedCostSaved: result.estimatedCostSaved,
+    speedupFactor: result.speedupFactor,
     redactedItems: result.redactedItems,
     language: language ?? "ar",
+    quantumCandidates: result.quantumCandidates,
   });
 });
 
